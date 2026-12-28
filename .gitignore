@@ -1,0 +1,82 @@
+# ==============================================================================
+# BT-WAF Project .gitignore
+# ==============================================================================
+
+# --- Build Outputs & Release Binaries ---
+dist/
+bin/
+bt-waf-server
+bt-waf-server.exe
+bt-waf-server-*
+*.exe
+*.exe~
+*.dll
+*.dylib
+
+# --- Nginx Dynamic Module Build Artifacts (C) ---
+.build_nginx_mod/
+nginx-*.tar.gz
+*.o
+*.so
+*.lo
+*.la
+*.a
+objs/
+
+# --- Go Backend & Runtime Data ---
+/data/
+server/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+config.yaml
+config.local.yaml
+*.test
+*.out
+coverage.txt
+
+# --- TLS / ACME Certificates & Private Keys (Security) ---
+*.pem
+*.key
+*.crt
+*.csr
+*.p12
+*.pfx
+
+# --- Vue 3 / Vite / Node.js Frontend ---
+node_modules/
+web/node_modules/
+web/dist/
+web/.vite/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.tsbuildinfo
+
+# Ignore compiled SPA assets embedded into Go, while keeping .gitkeep so `go build`/`go test` works on fresh clone
+server/webdist/*
+!server/webdist/.gitkeep
+
+# --- Logs & Temporary Sockets ---
+logs/
+*.log
+*.pid
+*.sock
+
+# --- Environment & Local Secrets ---
+.env
+.env.*
+!.env.example
+
+# --- IDE & OS Metadata ---
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini

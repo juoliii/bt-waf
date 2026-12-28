@@ -1,0 +1,29 @@
+ngx_addon_name=ngx_http_btwaf_module
+
+BTWAF_SRCS=" \
+    $ngx_addon_dir/ngx_http_btwaf_json.c \
+    $ngx_addon_dir/ngx_http_btwaf_shm.c \
+    $ngx_addon_dir/ngx_http_btwaf_engine.c \
+    $ngx_addon_dir/ngx_http_btwaf_log.c \
+    $ngx_addon_dir/ngx_http_btwaf_module.c \
+"
+
+BTWAF_DEPS=" \
+    $ngx_addon_dir/ngx_http_btwaf_module.h \
+"
+
+if test -n "$ngx_module_link"; then
+    ngx_module_type=HTTP
+    ngx_module_name=$ngx_addon_name
+    ngx_module_incs="$ngx_addon_dir"
+    ngx_module_deps="$BTWAF_DEPS"
+    ngx_module_srcs="$BTWAF_SRCS"
+    ngx_module_libs=""
+
+    . auto/module
+else
+    HTTP_MODULES="$HTTP_MODULES $ngx_addon_name"
+    NGX_ADDON_SRCS="$NGX_ADDON_SRCS $BTWAF_SRCS"
+    NGX_ADDON_DEPS="$NGX_ADDON_DEPS $BTWAF_DEPS"
+    CORE_INCS="$CORE_INCS $ngx_addon_dir"
+fi
