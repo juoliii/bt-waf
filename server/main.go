@@ -97,10 +97,14 @@ func main() {
 	}
 
 	go func() {
+		adminState := "Initialized"
+		if !metaStore.HasAdminUser() {
+			adminState = "Pending First-Visit Setup"
+		}
 		log.Printf("========================================================")
 		log.Printf("  BT-WAF Control Plane & Visual Console Started")
 		log.Printf("  Panel URL        : http://127.0.0.1%s", snap.ListenAddr)
-		log.Printf("  Default Account  : admin / btwaf123")
+		log.Printf("  Admin Account    : %s", adminState)
 		log.Printf("  Main DB Driver   : %s", metaStore.Dialect())
 		log.Printf("  Log Driver       : %s (dedup=%ds)", logPipeline.DriverName(), snap.LogStorage.DedupWindowSec)
 		log.Printf("  Auto Cert Renew  : %v (optional)", snap.CertAutoRenew.Enabled)

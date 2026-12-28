@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import type { CustomRule, IPRule, DynamicBanEntry, RuleExemption, SimulateResponse } from '@/types'
-import { api, fmtTime, getAttackMeta } from '@/api/client'
+import type { CustomRule, IPRule, DynamicBanEntry, RuleExemption } from '@/types'
+import { api, fmtTime } from '@/api/client'
 import { toast } from '@/composables/useToast'
 
 const route = useRoute()
 
-type RuleTab = 'builder' | 'ip' | 'exemptions' | 'simulator'
+type RuleTab = 'builder' | 'ip' | 'exemptions'
 const activeTab = ref<RuleTab>((route.query.tab as RuleTab) || 'builder')
 
 watch(
   () => route.query.tab,
   (val) => {
-    if (val) activeTab.value = val as RuleTab
+    if (val === 'builder' || val === 'ip' || val === 'exemptions') {
+      activeTab.value = val
+    }
   }
 )
 
@@ -72,92 +74,6 @@ const newExURI = ref('')
 const newExRuleID = ref('')
 const newExRemark = ref('')
 
-// Simulator state
-const simForm = reactive({
-  method: 'GET',
-  host: 'shop.demo.local',
-  client_ip: '203.0.113.66',
-  uri: "/product/detail?id=102'/**/UnIoN/**/SeLeCt/**/1,password/**/FrOm/**/users--",
-  ua: 'Mozilla/5.0',
-  body: '',
-  repeat_count: 1,
-  record_to_db: true,
-})
-const simResult = ref<SimulateResponse | null>(null)
-const simRunning = ref(false)
-
-interface SimPreset {
-  label: string
-  method: string
-  host?: string
-  client_ip?: string
-  uri: string
-  ua: string
-  body: string
-  repeat_count?: number
-}
-
-const simPresets: SimPreset[] = [
-  {
-    label: '🌊 域名+路径 CC 压测 (1s 连发 12 次触发拉黑)',
-    method: 'POST',
-    host: 'shop.demo.local',
-    client_ip: '198.51.100.88',
-    uri: '/api/sms/send?phone=13800138000',
-    ua: 'Mozilla/5.0 Chrome/131.0',
-    body: '{"phone":"13800138000"}',
-    repeat_count: 12,
-  },
-  {
-    label: 'SQL 注入 (注释混淆 UNION)',
-    method: 'GET',
-    uri: "/product/detail?id=102'/**/UnIoN/**/SeLeCt/**/1,password/**/FrOm/**/users--",
-    ua: 'Mozilla/5.0',
-    body: '',
-    repeat_count: 1,
-  },
-  {
-    label: 'XSS 跨站脚本注入',
-    method: 'GET',
-    uri: '/comment/preview?html=%3Csvg%2Fonload%3Dalert(document.cookie)%3E',
-    ua: 'Mozilla/5.0',
-    body: '',
-    repeat_count: 1,
-  },
-  {
-    label: 'RCE 远程命令执行 (POST)',
-    method: 'POST',
-    uri: '/api/ping',
-    ua: 'Mozilla/5.0',
-    body: 'target=127.0.0.1;cat /etc/passwd',
-    repeat_count: 1,
-  },
-  {
-    label: '目录遍历任意文件读取',
-    method: 'GET',
-    uri: '/download?file=..%2F..%2F..%2Fetc%2Fpasswd',
-    ua: 'Mozilla/5.0',
-    body: '',
-    repeat_count: 1,
-  },
-  {
-    label: '自动化漏扫工具 (sqlmap)',
-    method: 'GET',
-    uri: '/index.php?id=1',
-    ua: 'sqlmap/1.8.4#stable (https://sqlmap.org)',
-    body: '',
-    repeat_count: 1,
-  },
-  {
-    label: '正常业务请求 (放行对照)',
-    method: 'GET',
-    uri: '/api/v1/products?category=books&page=1',
-    ua: 'Mozilla/5.0 Chrome/131.0',
-    body: '',
-    repeat_count: 1,
-  },
-]
-
 async function loadAll() {
   try {
     const [cr, ipr, db, ex] = await Promise.all([
@@ -195,7 +111,7 @@ function openCreateRule() {
 function openCreateCCRule() {
   Object.assign(editingRule, {
     id: '',
-    name: '指定域名接口每秒超 10 次自动拉黑 IP',
+    name: '',
     enabled: true,
     action: 'rate_limit',
     logic: 'and',
@@ -205,8 +121,8 @@ function openCreateCCRule() {
     rate_threshold: 10,
     priority: 20,
     conditions: [
-      { field: 'host', op: 'eq', value: 'shop.demo.local' },
-      { field: 'uri', op: 'prefix', value: '/api/login' },
+      { field: 'host', op: 'eq', value: '' },
+      { field: 'uri', op: 'prefix', value: '' },
     ],
   })
   ruleModalOpen.value = true
@@ -214,7 +130,6 @@ function openCreateCCRule() {
 
 function applyRuleTemplate(tpl: 'domain_cc' | 'admin_ip' | 'bad_bot') {
   if (tpl === 'domain_cc') {
-    editingRule.name = editingRule.name || '指定域名路径每秒超 10 次自动拉黑 IP'
     editingRule.logic = 'and'
     editingRule.action = 'rate_limit'
     editingRule.rate_window_sec = 1
@@ -223,11 +138,10 @@ function applyRuleTemplate(tpl: 'domain_cc' | 'admin_ip' | 'bad_bot') {
     editingRule.permanent_ban = false
     editingRule.priority = 20
     editingRule.conditions = [
-      { field: 'host', op: 'eq', value: 'api.example.com' },
-      { field: 'uri', op: 'prefix', value: '/api/sms/send' },
+      { field: 'host', op: 'eq', value: '' },
+      { field: 'uri', op: 'prefix', value: '' },
     ]
   } else if (tpl === 'admin_ip') {
-    editingRule.name = '后台路径非运维 IP 直接拦截'
     editingRule.logic = 'and'
     editingRule.action = 'block'
     editingRule.ban_sec = 1800
@@ -235,16 +149,15 @@ function applyRuleTemplate(tpl: 'domain_cc' | 'admin_ip' | 'bad_bot') {
     editingRule.priority = 30
     editingRule.conditions = [
       { field: 'uri', op: 'prefix', value: '/admin/' },
-      { field: 'ip', op: 'neq', value: '127.0.0.1' },
+      { field: 'ip', op: 'neq', value: '' },
     ]
   } else if (tpl === 'bad_bot') {
-    editingRule.name = '恶意爬虫 UA 命中永久拉黑'
     editingRule.logic = 'and'
     editingRule.action = 'block'
     editingRule.ban_sec = 3600
     editingRule.permanent_ban = true
     editingRule.priority = 40
-    editingRule.conditions = [{ field: 'ua', op: 'contains', value: 'python-requests' }]
+    editingRule.conditions = [{ field: 'ua', op: 'contains', value: '' }]
   }
 }
 
@@ -386,43 +299,6 @@ async function deleteExemption(id: number) {
   }
 }
 
-function applyPreset(p: SimPreset) {
-  simForm.method = p.method
-  if (p.host) simForm.host = p.host
-  if (p.client_ip) simForm.client_ip = p.client_ip
-  simForm.uri = p.uri
-  simForm.ua = p.ua
-  simForm.body = p.body
-  simForm.repeat_count = p.repeat_count || 1
-}
-
-async function runSimulation() {
-  simRunning.value = true
-  try {
-    const res = await api<SimulateResponse>('/api/v1/waf/simulate', {
-      method: 'POST',
-      body: {
-        method: simForm.method,
-        host: simForm.host.trim(),
-        client_ip: simForm.client_ip.trim(),
-        uri: simForm.uri.trim(),
-        headers: { 'User-Agent': simForm.ua },
-        body: simForm.body,
-        repeat_count: simForm.repeat_count || 1,
-        record_to_db: simForm.record_to_db,
-      },
-    })
-    simResult.value = res
-    if (simForm.record_to_db && (res.auto_banned_sec || res.permanent_banned)) {
-      await loadAll()
-    }
-  } catch (err: any) {
-    toast(err.message, 'error')
-  } finally {
-    simRunning.value = false
-  }
-}
-
 function remainSec(expireAt: number) {
   return Math.max(0, expireAt - Math.floor(Date.now() / 1000))
 }
@@ -443,9 +319,6 @@ onMounted(loadAll)
         <button class="tab-btn" :class="{ active: activeTab === 'exemptions' }" @click="activeTab = 'exemptions'">
           ✅ 误报精准豁免 ({{ exemptions.length }})
         </button>
-        <button class="tab-btn" :class="{ active: activeTab === 'simulator' }" @click="activeTab = 'simulator'">
-          🧪 在线 Payload / CC 仿真演练
-        </button>
       </div>
       <div v-if="activeTab === 'builder'" style="display: flex; gap: 8px">
         <button class="btn" style="border-color: rgba(56, 189, 248, 0.45); color: #38bdf8" @click="openCreateCCRule">
@@ -460,7 +333,7 @@ onMounted(loadAll)
     <!-- Tab 1: Custom Rules Builder -->
     <div v-if="activeTab === 'builder'">
       <div v-if="!customRules.length" class="card empty-state">
-        暂无自定义组合规则，点击右上角“新建域名/路径 CC 限流规则”或“新建自定义规则”按多条件搭积木创建
+        暂无自定义组合规则，点击右上角“新建域名/路径 CC 限流规则”或“新建自定义规则”创建
       </div>
       <div v-else class="card">
         <div class="table-wrap">
@@ -538,7 +411,7 @@ onMounted(loadAll)
           <div class="card-title">🔥 实时动态封禁池（Nginx 共享内存 TTL 自动解封）</div>
         </div>
         <div style="display: flex; gap: 8px; margin-bottom: 12px">
-          <input v-model="newDynIP" class="input mono" placeholder="输入临时封禁 IP，如 203.0.113.50" />
+          <input v-model="newDynIP" class="input mono" placeholder="输入需临时封禁的客户端 IP" />
           <input
             v-model.number="newDynTTL"
             class="input mono"
@@ -582,7 +455,7 @@ onMounted(loadAll)
           <div class="card-title">📋 持久化 IP / CIDR 网段黑白名单</div>
         </div>
         <div style="display: grid; grid-template-columns: 1.5fr 1fr 1.2fr auto; gap: 8px; margin-bottom: 12px">
-          <input v-model="newCIDR" class="input mono" placeholder="IP 或网段，如 10.0.0.0/8" />
+          <input v-model="newCIDR" class="input mono" placeholder="输入 IP 或 CIDR 网段（如 10.0.0.0/8）" />
           <select v-model="newIPType" class="select">
             <option value="black">黑名单拦截</option>
             <option value="white">白名单放行</option>
@@ -629,8 +502,8 @@ onMounted(loadAll)
         <div class="card-title">精准路径 + 规则 ID 豁免白名单（避免一刀切关闭整条防护规则）</div>
       </div>
       <div style="display: grid; grid-template-columns: 1.5fr 1fr 1.5fr auto; gap: 8px; margin-bottom: 14px">
-        <input v-model="newExURI" class="input mono" placeholder="豁免 URI 前缀，如 /api/v1/article/save" />
-        <input v-model="newExRuleID" class="input mono" placeholder="规则 ID，如 XSS-SEMANTIC 或 *" />
+        <input v-model="newExURI" class="input mono" placeholder="豁免 URI 前缀（如 /api/v1/article/save）" />
+        <input v-model="newExRuleID" class="input mono" placeholder="规则 ID（如 XSS-SEMANTIC 或 *）" />
         <input v-model="newExRemark" class="input" placeholder="业务豁免原因备注" />
         <button class="btn btn-primary" @click="addExemption">+ 添加豁免</button>
       </div>
@@ -665,128 +538,6 @@ onMounted(loadAll)
       </div>
     </div>
 
-    <!-- Tab 4: Online Payload & CC Burst Simulator -->
-    <div v-else-if="activeTab === 'simulator'" class="card">
-      <div class="card-header">
-        <div class="card-title">🧪 WAF 规则同构仿真演练器（支持 Payload 词法检测与单接口高频 CC 连发压测）</div>
-      </div>
-      <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px">
-        <span style="font-size: 12.5px; color: var(--text-muted); align-self: center">快捷填充测试样本：</span>
-        <button
-          v-for="(p, pi) in simPresets"
-          :key="pi"
-          class="btn btn-sm"
-          @click="applyPreset(p)"
-        >
-          {{ p.label }}
-        </button>
-      </div>
-
-      <div style="display: grid; grid-template-columns: 0.8fr 1.4fr 1.3fr 1fr; gap: 12px">
-        <div class="form-group">
-          <label class="form-label">HTTP Method</label>
-          <select v-model="simForm.method" class="select">
-            <option>GET</option>
-            <option>POST</option>
-            <option>PUT</option>
-            <option>DELETE</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label class="form-label">目标站点域名 (Host)</label>
-          <input v-model="simForm.host" class="input mono" placeholder="如 shop.demo.local" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">模拟源客户端 IP</label>
-          <input v-model="simForm.client_ip" class="input mono" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">连发请求次数 (测试 CC 限流)</label>
-          <input v-model.number="simForm.repeat_count" class="input mono" type="number" min="1" max="200" />
-        </div>
-      </div>
-
-      <div class="form-group">
-        <label class="form-label">请求 URI 与 Query 参数</label>
-        <input v-model="simForm.uri" class="input mono" />
-      </div>
-
-      <div class="grid-2">
-        <div class="form-group">
-          <label class="form-label">User-Agent 请求头</label>
-          <input v-model="simForm.ua" class="input mono" />
-        </div>
-        <div class="form-group">
-          <label class="form-label">请求体 Body (POST / JSON / Multipart)</label>
-          <input v-model="simForm.body" class="input mono" placeholder="可选 POST 请求体..." />
-        </div>
-      </div>
-
-      <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 4px; flex-wrap: wrap; gap: 10px">
-        <label class="switch">
-          <input v-model="simForm.record_to_db" type="checkbox" />
-          <span class="switch-track"></span>
-          <span>若命中规则，真实执行动态拉黑 / 永久黑名单写入并记录审计日志</span>
-        </label>
-        <button class="btn btn-primary" :disabled="simRunning" @click="runSimulation">
-          {{ simRunning ? '检测中...' : simForm.repeat_count > 1 ? `🚀 连发 ${simForm.repeat_count} 次执行 CC 检测` : '🚀 执行引擎检测' }}
-        </button>
-      </div>
-
-      <div v-if="simResult" style="margin-top: 16px">
-        <div
-          v-if="!simResult.matched"
-          class="card"
-          style="background: rgba(16, 185, 129, 0.09); border-color: rgba(16, 185, 129, 0.35)"
-        >
-          <div style="font-weight: 700; color: #34d399; margin-bottom: 6px">
-            ✅ 检测结果：允许放行 (ALLOW)
-            <span v-if="simResult.rule_id"> — 命中白名单 {{ simResult.rule_id }}</span>
-            <span v-if="simResult.rate_threshold" class="badge badge-info mono" style="margin-left: 8px">
-              当前窗口计数: {{ simResult.current_hits }} / {{ simResult.rate_threshold }} 次 ({{ simResult.rate_window_sec || 1 }}s)
-            </span>
-          </div>
-          <div class="mono" style="font-size: 12px; color: var(--text-muted)">
-            归一化后 URI: {{ simResult.normalized_uri }} &nbsp;|&nbsp; 归一化后参数:
-            {{ simResult.normalized_args || '(空)' }}
-          </div>
-        </div>
-
-        <div
-          v-else
-          class="card"
-          style="background: rgba(239, 68, 68, 0.09); border-color: rgba(239, 68, 68, 0.38)"
-        >
-          <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap">
-            <strong style="color: #f87171; font-size: 15px">
-              🛑 检测到威胁特征：{{ simResult.action === 'block' ? '403 阻断拦截' : '观察记录 (Dry-Run)' }}
-            </strong>
-            <span class="badge" :class="getAttackMeta(simResult.attack_type).cls">
-              {{ getAttackMeta(simResult.attack_type).name }}
-            </span>
-            <span class="badge badge-muted mono">规则 ID: {{ simResult.rule_id }}</span>
-            <span v-if="simResult.burst_tested && simResult.burst_tested > 1" class="badge badge-info mono">
-              连发压测: {{ simResult.burst_tested }} 次
-            </span>
-            <span v-if="simResult.permanent_banned" class="badge badge-danger">
-              🚫 已自动加入永久 IP 黑名单
-            </span>
-            <span v-else-if="simResult.auto_banned_sec" class="badge badge-danger">
-              🔒 已动态封禁该 IP {{ simResult.auto_banned_sec }} 秒
-            </span>
-          </div>
-          <div class="mono" style="font-size: 12.5px; margin-bottom: 4px">
-            命中位置：<strong>{{ simResult.matched_field }}</strong> &nbsp;|&nbsp; 命中详情：
-            <span class="payload-mark">{{ simResult.matched_payload }}</span>
-          </div>
-          <div class="mono" style="font-size: 12px; color: var(--text-dim)">
-            解码归一化后路径：{{ simResult.normalized_uri }}
-            <span v-if="simResult.normalized_args"> | 参数：{{ simResult.normalized_args }}</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- Custom Rule Create/Edit Modal -->
     <div v-if="ruleModalOpen" class="modal-backdrop">
       <div class="modal-panel" style="max-width: 760px">
@@ -795,24 +546,24 @@ onMounted(loadAll)
           <button class="btn btn-sm" @click="ruleModalOpen = false">✕</button>
         </div>
         <div class="modal-body">
-          <!-- 1-Click Scenario Templates -->
+          <!-- 1-Click Structure Presets (without pre-filled fake domain data) -->
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px">
-            <span style="font-size: 12px; color: var(--text-muted)">⚡ 快捷场景模板：</span>
+            <span style="font-size: 12px; color: var(--text-muted)">⚡ 快捷条件结构：</span>
             <button type="button" class="btn btn-sm" @click="applyRuleTemplate('domain_cc')">
-              🌊 指定域名 + URL 路径每秒超 10 次拉黑 IP
+              🌊 指定域名 + URL 路径 CC 频率拉黑
             </button>
             <button type="button" class="btn btn-sm" @click="applyRuleTemplate('admin_ip')">
-              🔐 敏感后台仅允许指定运维 IP
+              🔐 后台路径限定客户端 IP
             </button>
             <button type="button" class="btn btn-sm" @click="applyRuleTemplate('bad_bot')">
-              🤖 恶意爬虫 UA 命中永久拉黑
+              🤖 指定 User-Agent 封禁
             </button>
           </div>
 
           <div class="grid-2">
             <div class="form-group">
               <label class="form-label">规则名称 *</label>
-              <input v-model="editingRule.name" class="input" placeholder="例如：指定域名登录接口每秒超10次自动拉黑" />
+              <input v-model="editingRule.name" class="input" placeholder="请输入规则名称" />
             </div>
             <div class="form-group">
               <label class="form-label">条件逻辑组合关系</label>
@@ -864,7 +615,7 @@ onMounted(loadAll)
               <input
                 v-model="c.value"
                 class="input mono"
-                :placeholder="c.field === 'host' ? '如 api.example.com' : c.field === 'uri' ? '如 /api/sms/send' : '匹配值...'"
+                :placeholder="c.field === 'host' ? '输入目标域名' : c.field === 'uri' ? '输入 URL 路径（如 /api/login）' : '输入匹配值'"
               />
               <button
                 type="button"

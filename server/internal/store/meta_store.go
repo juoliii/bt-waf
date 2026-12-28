@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -292,14 +294,18 @@ func (s *MetaStore) seedDefaults() error {
 	var userCount int
 	_ = db.QueryRow(`SELECT COUNT(*) FROM admin_users`).Scan(&userCount)
 	if userCount == 0 {
-		hash, err := bcrypt.GenerateFromPassword([]byte("btwaf123"), bcrypt.DefaultCost)
-		if err != nil {
-			return err
-		}
-		_, err = db.Exec(`INSERT INTO admin_users(username, password_hash, updated_at) VALUES(?, ?, ?)`,
-			"admin", string(hash), time.Now().Unix())
-		if err != nil {
-			return err
+		initUser := strings.TrimSpace(os.Getenv("BTWAF_ADMIN_USER"))
+		initPass := os.Getenv("BTWAF_ADMIN_PASS")
+		if initUser != "" && len(initPass) >= 6 {
+			hash, err := bcrypt.GenerateFromPassword([]byte(initPass), bcrypt.DefaultCost)
+			if err != nil {
+				return err
+			}
+			_, err = db.Exec(`INSERT INTO admin_users(username, password_hash, updated_at) VALUES(?, ?, ?)`,
+				initUser, string(hash), time.Now().Unix())
+			if err != nil {
+				return err
+			}
 		}
 	}
 
@@ -329,62 +335,6 @@ func (s *MetaStore) seedDefaults() error {
 			string(raw), time.Now().Unix())
 		if err != nil {
 			return err
-		}
-	}
-
-	var crCount int
-	_ = db.QueryRow(`SELECT COUNT(*) FROM custom_rules`).Scan(&crCount)
-	if crCount == 0 {
-		starter := []model.CustomRule{
-			{
-				ID:       "CR-1001",
-				Name:     "拦截自动化脚本暴力撞库登录",
-				Enabled:  true,
-				Action:   "block",
-				Logic:    "and",
-				BanSec:   600,
-				Priority: 10,
-				Conditions: []model.RuleCondition{
-					{Field: "uri", Op: "prefix", Value: "/api/login"},
-					{Field: "method", Op: "eq", Value: "POST"},
-					{Field: "ua", Op: "contains", Value: "python-requests"},
-				},
-				CreatedAt: time.Now(),
-			},
-			{
-				ID:       "CR-1002",
-				Name:     "敏感数据库备份文件探测拦截",
-				Enabled:  true,
-				Action:   "block",
-				Logic:    "or",
-				BanSec:   1800,
-				Priority: 20,
-				Conditions: []model.RuleCondition{
-					{Field: "uri", Op: "suffix", Value: ".bak"},
-					{Field: "uri", Op: "suffix", Value: "dump.sql"},
-				},
-				CreatedAt: time.Now(),
-			},
-			{
-				ID:            "CR-1003",
-				Name:          "指定域名短信接口每秒超 10 次自动拉黑 IP",
-				Enabled:       true,
-				Action:        "rate_limit",
-				Logic:         "and",
-				BanSec:        3600,
-				PermanentBan:  false,
-				RateWindowSec: 1,
-				RateThreshold: 10,
-				Priority:      5,
-				Conditions: []model.RuleCondition{
-					{Field: "host", Op: "eq", Value: "shop.demo.local"},
-					{Field: "uri", Op: "prefix", Value: "/api/sms/send"},
-				},
-				CreatedAt: time.Now(),
-			},
-		}
-		for _, r := range starter {
-			_ = s.SaveCustomRule(r)
 		}
 	}
 
@@ -492,6 +442,44 @@ func (s *MetaStore) VerifyAdmin(username, password string) bool {
 		return false
 	}
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+}
+
+func (s *MetaStore) HasAdminUser() bool {
+	s.mu.RLock()
+	db := s.db
+	s.mu.RUnlock()
+
+	var count int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM admin_users`).Scan(&count)
+	return count > 0
+}
+
+func (s *MetaStore) InitFirstAdmin(username, password string) error {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return errors.New("管理员用户名不能为空")
+	}
+	if len(password) < 6 {
+		return errors.New("密码长度不能少于 6 位")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM admin_users`).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return errors.New("系统已完成管理员初始化，请直接登录")
+	}
+	_, err = s.db.Exec(`INSERT INTO admin_users(username, password_hash, updated_at) VALUES(?, ?, ?)`,
+		username, string(hash), time.Now().Unix())
+	return err
 }
 
 func (s *MetaStore) UpdateAdminPassword(username, newPassword string) error {

@@ -11,7 +11,7 @@
    - **双缓冲免 Reload 规则热更新**：在 `ngx_shm_zone` 共享内存中维护双快照槽位（`snapshots[2]`），Worker 读取规则全程无锁（零多核锁竞争），控制面通过仅限本机访问的 `127.0.0.1` 内部接口毫秒级热切换规则，**无需执行 `nginx -s reload`**。
    - **分层检测引擎**：
      - `PREACCESS` 阶段：可信代理真实 IP 提取（防 `X-Forwarded-For` 伪造）、CIDR 黑白名单、共享内存 4 路组相联哈希 CC 滑动窗口限流与动态 TTL 封禁池。
-     - `ACCESS` 阶段：双层 URL/HTML 实体解码与 SQL 注释折叠归一化、**词法多词元 SQLi / XSS 语义引擎（O(N) 线性复杂度，免疫 ReDoS 正则回溯卡死）**、RCE / 目录穿越 / 敏感文件 / 恶意扫描器 / 恶意文件上传检测、多条件（AND/OR）自定义组合规则。
+     - `ACCESS` 阶段：双层 URL/HTML 实体解码与 SQL 注释折叠归一化、**词法多词元 SQLi / XSS 语义引擎（O(N) 线性复杂度，免疫 ReDoS 正则回溯卡死）**、RCE / 目录穿越 / 敏感文件 / 恶意扫描器 / 恶意文件上传检测、多条件（AND/OR）自定义组合规则及**按指定域名 + URL 路径的细粒度自定义 CC 频率限流与自动拉黑 IP（支持临时封禁或永久加入黑名单）**。
      - **请求体安全截断**：异步读取 Request Body 并默认仅检测前 `64KB`（跳过超大文件全量缓冲，杜绝大包打爆内存）。
      - **非阻塞异步日志**：通过 `MSG_DONTWAIT` 本地 UDP / Unix DGRAM 异步发送拦截报文，绝不阻塞 Nginx Worker。
 
@@ -30,8 +30,8 @@
    - **四步防炸服事务**：`自动生成版本快照` -> `落盘配置` -> `执行 nginx -t 预检` -> `通过则平滑 Reload / 失败则自动回滚上一版快照并报错`。
    - **源码专家编辑器**：支持在线编辑配置文件与历史快照一键回滚。
 
-4. **SSL 证书管理与【可选】自动续签 ([server/internal/certmgr/](server/internal/certmgr/))**
-   - 支持手动上传 PEM 证书链与私钥（自动校验公私钥匹配并解析到期剩余天数）及一键生成测试自签名证书。
+3. **SSL 证书管理与【可选】自动续签 ([server/internal/certmgr/](server/internal/certmgr/))**
+   - 支持手动上传 PEM 证书链与私钥（自动校验公私钥匹配并解析到期剩余天数）、ACME 公网签发及生成内网自签名证书。
    - **可选 ACME 自动续签**：默认 `enabled: false`（**启动时不强制拉起任何后台续签协程或外部请求**），可在 UI 证书页面按需动态开启或关闭。
 
 ---
@@ -53,7 +53,7 @@ bt-waf/
 │   ├── config/                   # YAML 配置管理（可选证书续签默认关闭）
 │   └── internal/
 │       ├── store/                # 元数据存储 + 内存折叠预聚合 + SQLite分片/ClickHouse/VictoriaLogs
-│       ├── wafsync/              # 免 Reload 规则热推送、UDP/Socket 日志采集、同构规则仿真器
+│       ├── wafsync/              # 免 Reload 规则热推送、UDP/Socket 非阻塞日志采集与联动拉黑
 │       ├── nginxmgr/             # 现有站点扫描、配置生成、快照备份、nginx -t 预检与自动回滚
 │       ├── certmgr/              # PEM 证书解析、自签名生成与可选 ACME HTTP-01 自动续签
 │       └── api/                  # RESTful API + SSE 实时事件流 + 端到端集成测试
@@ -66,6 +66,7 @@ bt-waf/
 │       └── views/                # 8 个功能视图 (.vue 单文件组件)
 ├── scripts/
 │   ├── build_all.ps1             # Windows 一键编译 Vue 3 前端 + Windows/Linux 双端单二进制程序
+│   ├── build_go.sh               # Linux 编译 Go 控制面单二进制脚本（自动内置 Vue 3 前端或 --skip-web）
 │   ├── build_nginx_module.sh     # Linux 自动识别现有 nginx -V 编译 .so 动态模块脚本
 │   ├── install.sh                # Linux 非侵入挂载到现有 Nginx 并注册 systemd 服务脚本
 │   └── uninstall.sh              # Linux 无损卸载模块与 systemd 服务脚本（含 nginx -t 回滚保护）
@@ -74,30 +75,50 @@ bt-waf/
 
 ---
 
-## 三、 快速体验与部署指南
+## 三、 编译与部署指南
 
-### 1. Windows 本地直接启动控制台体验（含在线仿真演练与沙箱配置管理）
+### 1. Windows 本地编译与启动控制面
 
 ```powershell
-# 一键编译 Windows 与 Linux 双平台单二进制文件
+# 一键编译 Vue 3 前端及 Windows / Linux 双平台单二进制文件
 powershell -ExecutionPolicy Bypass -File .\scripts\build_all.ps1
 
 # 启动控制台服务
 .\dist\bt-waf-server.exe -listen :9443
 ```
 
-浏览器访问 `http://127.0.0.1:9443`，默认初始账号密码：`admin` / `btwaf123`。
-- 可直接点击大屏右上角 **“⚡ 一键发送模拟攻击演练”** 或进入 **“自定义规则与演练 -> 在线 Payload 仿真演练”** 测试全部 WAF 规则、折叠日志、误报一键加白与 Nginx 站点配置功能。
+浏览器首次访问 `http://127.0.0.1:9443` 时，页面会引导**初始化创建管理员账号与密码**（系统不内置任何默认弱口令或模拟数据；也可在启动前通过环境变量 `BTWAF_ADMIN_USER` 与 `BTWAF_ADMIN_PASS` 非交互初始化）。
 
 ### 2. 部署挂载到你现有的 Linux Nginx 服务器
 
-将整个项目（或 `nginx-module/`、`scripts/` 与 `dist/bt-waf-server-linux-amd64`）上传至已有 Nginx 的 Linux 服务器：
+#### 第一步：安装 Nginx 动态模块编译依赖环境
+
+在编译 `.so` 动态模块前，请先安装 C 编译工具链及 Nginx 依赖头文件（PCRE、zlib、OpenSSL）：
 
 ```bash
-# 1. 自动识别本机现有 nginx -V 版本与参数，仅编译动态模块 ngx_http_btwaf_module.so（不替换原 nginx 二进制）
+# Ubuntu / Debian 系统：
+sudo apt update
+sudo apt install -y build-essential
+sudo apt install -y libpcre3-dev zlib1g-dev libssl-dev
+
+# CentOS / RHEL / Rocky / AlmaLinux 系统：
+sudo yum install -y gcc make pcre-devel zlib-devel openssl-devel
+```
+
+> 说明：部分新版 Ubuntu（如 24.04）若提示 `libpcre2-dev`，也可同时安装 `sudo apt install -y libpcre2-dev`。
+
+#### 第二步：编译 Go 服务端与 Nginx 动态模块并一键挂载
+
+将整个项目上传（或 `git clone`）至已有 Nginx 的 Linux 服务器：
+
+```bash
+# 1. 在 Linux 本地编译 Go 控制面单二进制（默认自动构建 Vue 3 前端并嵌入；若仅改了 Go 代码可加 --skip-web）
+bash scripts/build_go.sh
+
+# 2. 自动识别本机现有 nginx -V 版本与参数，仅编译动态模块 ngx_http_btwaf_module.so（不替换原 nginx 二进制）
 bash scripts/build_nginx_module.sh
 
-# 2. 自动备份原 nginx.conf、挂载动态模块、注册 bt-waf systemd 服务并执行 nginx -t 安全校验
+# 3. 自动备份原 nginx.conf、挂载动态模块、注册 bt-waf systemd 服务并执行 nginx -t 安全校验
 sudo bash scripts/install.sh
 ```
 

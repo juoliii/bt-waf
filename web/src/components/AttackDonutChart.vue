@@ -36,9 +36,7 @@ const slices = computed(() => {
 
 <template>
   <div v-if="!total" class="empty-state" style="padding: 48px 12px">
-    今日暂无攻击拦截记录
-    <br />
-    <span style="font-size: 11.5px">可点击右上角“一键发送模拟攻击演练”或进入“在线仿真”测试</span>
+    当前时间范围内暂无攻击拦截记录
   </div>
   <div v-else style="display: flex; align-items: center; gap: 18px; flex-wrap: wrap">
     <svg width="160" height="160" viewBox="0 0 160 160" style="flex-shrink: 0; margin: 0 auto">

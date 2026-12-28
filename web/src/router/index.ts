@@ -18,7 +18,7 @@ export const NAV_ITEMS = [
   { path: '/sites', group: '网关与证书', title: '站点与 Nginx 配置', icon: '🌐' },
   { path: '/certs', group: '网关与证书', title: 'SSL 证书与可选续签', icon: '🔐' },
   { path: '/policy', group: 'WAF 防护中心', title: '全局防护与拦截页', icon: '🛡️' },
-  { path: '/rules', group: 'WAF 防护中心', title: '自定义规则与演练', icon: '🧩' },
+  { path: '/rules', group: 'WAF 防护中心', title: '自定义规则与名单', icon: '🧩' },
   { path: '/settings', group: '系统运维', title: '数据库与系统设置', icon: '⚙️' },
 ]
 
@@ -33,7 +33,7 @@ const router = createRouter({
     { path: '/sites', name: 'sites', component: SitesView, meta: { title: '🌐 站点与 Nginx 配置' } },
     { path: '/certs', name: 'certs', component: CertsView, meta: { title: '🔐 SSL 证书与可选续签' } },
     { path: '/policy', name: 'policy', component: WafPolicyView, meta: { title: '🛡️ 全局防护与拦截页' } },
-    { path: '/rules', name: 'rules', component: CustomRulesView, meta: { title: '🧩 自定义规则与演练' } },
+    { path: '/rules', name: 'rules', component: CustomRulesView, meta: { title: '🧩 自定义规则与黑白名单' } },
     { path: '/settings', name: 'settings', component: SettingsView, meta: { title: '⚙️ 数据库与系统设置' } },
   ],
 })

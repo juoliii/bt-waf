@@ -162,11 +162,11 @@ onMounted(fetchLogs)
         </div>
         <div>
           <label class="form-label">攻击源 IP</label>
-          <input v-model="filter.client_ip" class="input mono" placeholder="例如 203.0.113" @keyup.enter="doSearch" />
+          <input v-model="filter.client_ip" class="input mono" placeholder="输入客户端 IP 筛选" @keyup.enter="doSearch" />
         </div>
         <div>
           <label class="form-label">目标域名</label>
-          <input v-model="filter.host" class="input mono" placeholder="例如 shop.demo" @keyup.enter="doSearch" />
+          <input v-model="filter.host" class="input mono" placeholder="输入站点域名筛选" @keyup.enter="doSearch" />
         </div>
         <div>
           <label class="form-label">URI / Payload / Event ID 检索</label>

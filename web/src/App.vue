@@ -79,10 +79,6 @@ function handleLogout() {
   router.push('/login')
 }
 
-function gotoSimulator() {
-  router.push({ path: '/rules', query: { tab: 'simulator' } })
-}
-
 async function quickSyncRules() {
   try {
     const res = await api<{ ok: boolean; warning?: string }>('/api/v1/waf/sync', { method: 'POST' })
@@ -144,7 +140,6 @@ async function quickSyncRules() {
           <span v-else class="badge badge-success">
             <span class="dot dot-green"></span> 实时威胁流监听中
           </span>
-          <button class="btn btn-sm" @click="gotoSimulator">🧪 Payload 在线测试</button>
           <button class="btn btn-sm btn-primary" @click="quickSyncRules">⚡ 热同步规则至模块</button>
         </div>
       </header>

@@ -127,7 +127,9 @@ func (s *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
-	// Auth endpoints
+	// Auth & First-Time Initialization endpoints
+	mux.HandleFunc("GET /api/v1/auth/status", s.handleAuthStatus)
+	mux.HandleFunc("POST /api/v1/auth/setup", s.handleAuthSetup)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/v1/auth/password", s.authMiddleware(s.handleChangePassword))
 
@@ -135,11 +137,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/dashboard/overview", s.authMiddleware(s.handleDashboardOverview))
 	mux.HandleFunc("GET /api/v1/events/stream", s.authMiddleware(s.handleEventStream))
 
-	// WAF Policies, Rules, Lists, Exemptions, Bans & Online Simulator
+	// WAF Policies, Rules, Lists, Exemptions & Bans
 	mux.HandleFunc("GET /api/v1/waf/policy", s.authMiddleware(s.handleGetPolicy))
 	mux.HandleFunc("PUT /api/v1/waf/policy", s.authMiddleware(s.handleSavePolicy))
 	mux.HandleFunc("POST /api/v1/waf/sync", s.authMiddleware(s.handleForceSync))
-	mux.HandleFunc("POST /api/v1/waf/simulate", s.authMiddleware(s.handleSimulate))
 
 	mux.HandleFunc("GET /api/v1/waf/ip-rules", s.authMiddleware(s.handleListIPRules))
 	mux.HandleFunc("POST /api/v1/waf/ip-rules", s.authMiddleware(s.handleAddIPRule))
@@ -179,7 +180,6 @@ func (s *Server) Handler() http.Handler {
 	// Attack Audit Logs & Access Traffic Statistics
 	mux.HandleFunc("GET /api/v1/logs", s.authMiddleware(s.handleQueryLogs))
 	mux.HandleFunc("GET /api/v1/stats/traffic", s.authMiddleware(s.handleTrafficStats))
-	mux.HandleFunc("POST /api/v1/stats/demo-seed", s.authMiddleware(s.handleSeedTrafficDemo))
 
 	// SSL Certificates & Optional Auto-Renewal
 	mux.HandleFunc("GET /api/v1/certs", s.authMiddleware(s.handleListCerts))
@@ -237,6 +237,38 @@ func (s *Server) handleSPA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.FileServer(http.FS(s.webFS)).ServeHTTP(w, r)
+}
+
+func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"initialized": s.meta.HasAdminUser(),
+	})
+}
+
+func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
+	if s.meta.HasAdminUser() {
+		writeErr(w, http.StatusForbidden, "系统已完成管理员初始化，请直接登录")
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := decodeBody(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "请求格式错误")
+		return
+	}
+	user := strings.TrimSpace(req.Username)
+	if err := s.meta.InitFirstAdmin(user, req.Password); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	tok := s.signToken(user, time.Now().Add(24*time.Hour).Unix())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"token":    tok,
+		"username": user,
+	})
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -479,39 +511,4 @@ func (s *Server) handleTrafficStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, report)
-}
-
-func (s *Server) handleSeedTrafficDemo(w http.ResponseWriter, r *http.Request) {
-	if s.traffic == nil {
-		writeErr(w, http.StatusInternalServerError, "traffic statistics store not initialized")
-		return
-	}
-	var req struct {
-		Days int `json:"days"`
-	}
-	_ = decodeBody(r, &req)
-	if req.Days <= 0 {
-		req.Days = 30
-	}
-
-	var hosts []string
-	if sites, err := s.meta.ListManagedSites(); err == nil {
-		for _, ms := range sites {
-			for _, d := range ms.Domains {
-				if d != "" && d != "_" && !strings.HasPrefix(d, "*") {
-					hosts = append(hosts, d)
-					break
-				}
-			}
-		}
-	}
-	for _, demoH := range []string{"shop.demo.local", "api.demo.local", "portal.demo.local"} {
-		hosts = append(hosts, demoH)
-	}
-
-	if err := s.traffic.SeedDemoHistory(req.Days, hosts); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "days": req.Days})
 }

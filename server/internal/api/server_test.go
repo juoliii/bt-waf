@@ -66,7 +66,6 @@ func TestEndToEndControlPlane(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadOrInit failed: %v", err)
 	}
-	// Speed up batch flush for fast unit testing
 	_ = cfg.Update(func(c *config.AppConfig) {
 		c.LogStorage.BatchFlushMs = 120
 		c.LogStorage.DedupWindowSec = 10
@@ -102,29 +101,51 @@ func TestEndToEndControlPlane(t *testing.T) {
 		t.Fatalf("expected optional SSL auto-renewal scheduler to be disabled by default on startup")
 	}
 
-	mockWeb := fstest.MapFS{
+	webFS := fstest.MapFS{
 		"index.html": &fstest.MapFile{Data: []byte("<html>BT-WAF Console</html>")},
 	}
-	srv := api.NewServer(cfg, meta, logs, traffic, pusher, nxMgr, certManager, mockWeb)
+	srv := api.NewServer(cfg, meta, logs, traffic, pusher, nxMgr, certManager, webFS)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	// 2. Unauthorized check & Login
-	code, _, _ := doJSON(t, ts, "", http.MethodGet, "/api/v1/waf/policy", nil)
+	// 2. Verify NO default/hardcoded account exists on fresh install; test first-time setup & lock
+	code, statusResp, _ := doJSON(t, ts, "", http.MethodGet, "/api/v1/auth/status", nil)
+	if code != http.StatusOK || statusResp["initialized"] != false {
+		t.Fatalf("expected fresh install initialized=false, got %d: %v", code, statusResp)
+	}
+
+	code, _, _ = doJSON(t, ts, "", http.MethodGet, "/api/v1/waf/policy", nil)
 	if code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 unauthorized, got %d", code)
 	}
 
-	code, loginResp, _ := doJSON(t, ts, "", http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"username": "admin",
-		"password": "btwaf123",
+	code, setupResp, _ := doJSON(t, ts, "", http.MethodPost, "/api/v1/auth/setup", map[string]string{
+		"username": "secadmin",
+		"password": "StrongPass!2026",
 	})
 	if code != http.StatusOK {
-		t.Fatalf("login failed with %d: %v", code, loginResp)
+		t.Fatalf("first-time admin setup failed with %d: %v", code, setupResp)
 	}
-	tok, _ := loginResp["token"].(string)
+	tok, _ := setupResp["token"].(string)
 	if tok == "" {
-		t.Fatalf("missing auth token")
+		t.Fatalf("missing auth token from setup")
+	}
+
+	// Second setup attempt must be rejected with 403 Forbidden
+	code, _, _ = doJSON(t, ts, "", http.MethodPost, "/api/v1/auth/setup", map[string]string{
+		"username": "hacker",
+		"password": "StrongPass!2026",
+	})
+	if code != http.StatusForbidden {
+		t.Fatalf("expected second /api/v1/auth/setup call to return 403, got %d", code)
+	}
+
+	// Verify fresh custom rules list is clean (0 pre-seeded rules)
+	code, _, rawRules := doJSON(t, ts, tok, http.MethodGet, "/api/v1/waf/custom-rules", nil)
+	var initRules []model.CustomRule
+	_ = json.Unmarshal(rawRules, &initRules)
+	if code != http.StatusOK || len(initRules) != 0 {
+		t.Fatalf("expected 0 pre-seeded custom rules on clean install, got %d", len(initRules))
 	}
 
 	// 3. Verify settings report cert_scheduler_running == false, then toggle ON and OFF dynamically
@@ -155,22 +176,25 @@ func TestEndToEndControlPlane(t *testing.T) {
 		t.Fatalf("expected cert scheduler to stop when toggled off: %v", toggleOffResp)
 	}
 
-	// 4. Test WAF Simulator + Burst Deduplication (25 identical SQLi hits -> 1 folded DB row with hit_count=25!)
+	// 4. Test WAF Engine + Burst Deduplication (25 identical SQLi hits -> 1 folded DB row with hit_count=25!)
+	syncSnap, err := meta.BuildSyncPayload()
+	if err != nil {
+		t.Fatalf("BuildSyncPayload failed: %v", err)
+	}
 	for i := 0; i < 25; i++ {
-		code, simResp, _ := doJSON(t, ts, tok, http.MethodPost, "/api/v1/waf/simulate", map[string]any{
-			"client_ip":    "198.51.100.77",
-			"host":         "shop.example.com",
-			"method":       "GET",
-			"uri":          "/product/detail?id=99'/**/UnIoN/**/SeLeCt/**/1,password/**/FrOm/**/users--",
-			"headers":      map[string]string{"User-Agent": "Mozilla/5.0"},
-			"record_to_db": true,
+		simRes, ev := wafsync.Simulate(syncSnap, wafsync.SimulateRequest{
+			ClientIP: "198.51.100.77",
+			Host:     "shop.example.com",
+			Method:   "GET",
+			URI:      "/product/detail?id=99'/**/UnIoN/**/SeLeCt/**/1,password/**/FrOm/**/users--",
+			Headers:  map[string]string{"User-Agent": "Mozilla/5.0"},
 		})
-		if code != http.StatusOK || simResp["matched"] != true || simResp["rule_id"] != "SQLI-SEMANTIC" {
-			t.Fatalf("expected SQLI-SEMANTIC block, got %v", simResp)
+		if !simRes.Matched || simRes.RuleID != "SQLI-SEMANTIC" {
+			t.Fatalf("expected SQLI-SEMANTIC block, got %+v", simRes)
 		}
+		logs.Ingest(ev)
 	}
 
-	// Wait for 120ms batch flush ticker to flush deduplicated record into sharded SQLite
 	time.Sleep(320 * time.Millisecond)
 
 	code, logsResp, _ := doJSON(t, ts, tok, http.MethodGet, "/api/v1/logs?attack_type=sqli", nil)
@@ -196,37 +220,37 @@ func TestEndToEndControlPlane(t *testing.T) {
 	code, _, _ = doJSON(t, ts, tok, http.MethodPost, "/api/v1/waf/exemptions", map[string]string{
 		"uri":     "/product/detail",
 		"rule_id": "SQLI-SEMANTIC",
-		"remark":  "Unit test exemption",
+		"remark":  "False positive exemption",
 	})
 	if code != http.StatusOK {
 		t.Fatalf("failed to create exemption")
 	}
 
-	_, exemptedSim, _ := doJSON(t, ts, tok, http.MethodPost, "/api/v1/waf/simulate", map[string]any{
-		"client_ip": "198.51.100.77",
-		"host":      "shop.example.com",
-		"method":    "GET",
-		"uri":       "/product/detail?id=99' UNION SELECT 1,2--",
+	syncSnap, _ = meta.BuildSyncPayload()
+	exemptedRes, _ := wafsync.Simulate(syncSnap, wafsync.SimulateRequest{
+		ClientIP: "198.51.100.77",
+		Host:     "shop.example.com",
+		Method:   "GET",
+		URI:      "/product/detail?id=99' UNION SELECT 1,2--",
 	})
-	if exemptedSim["matched"] != false {
-		t.Fatalf("expected exempted URI to pass, got %v", exemptedSim)
+	if exemptedRes.Matched {
+		t.Fatalf("expected exempted URI to pass, got %+v", exemptedRes)
 	}
 
-	// Non-exempted URI must still block SQLi
-	_, stillBlockedSim, _ := doJSON(t, ts, tok, http.MethodPost, "/api/v1/waf/simulate", map[string]any{
-		"client_ip": "198.51.100.77",
-		"host":      "shop.example.com",
-		"method":    "GET",
-		"uri":       "/orders/list?id=99' UNION SELECT 1,2--",
+	stillBlockedRes, _ := wafsync.Simulate(syncSnap, wafsync.SimulateRequest{
+		ClientIP: "198.51.100.77",
+		Host:     "shop.example.com",
+		Method:   "GET",
+		URI:      "/orders/list?id=99' UNION SELECT 1,2--",
 	})
-	if stillBlockedSim["matched"] != true {
+	if !stillBlockedRes.Matched {
 		t.Fatalf("expected non-exempted URI to still block SQLi")
 	}
 
 	// 6. Test Self-Signed Cert + Managed Site with Upstream Load Balancer + Atomic Rollback on Syntax Error
 	code, certResp, _ := doJSON(t, ts, tok, http.MethodPost, "/api/v1/certs/self-signed", map[string]any{
-		"name":    "Test HTTPS Cert",
-		"domains": []string{"gateway.demo.local"},
+		"name":    "Gateway HTTPS Cert",
+		"domains": []string{"gateway.example.com"},
 	})
 	if code != http.StatusOK {
 		t.Fatalf("self-signed cert generation failed: %v", certResp)
@@ -235,8 +259,8 @@ func TestEndToEndControlPlane(t *testing.T) {
 	certID := int64(certObj["id"].(float64))
 
 	siteReq := model.ManagedSite{
-		Name:              "Demo Multi-Path Gateway",
-		Domains:           []string{"gateway.demo.local", "www.gateway.demo.local"},
+		Name:              "Multi-Path Gateway",
+		Domains:           []string{"gateway.example.com", "www.gateway.example.com"},
 		ListenPort:        80,
 		SSLPort:           443,
 		EnableIPv6:        true,
@@ -328,14 +352,13 @@ func TestEndToEndControlPlane(t *testing.T) {
 				StaticDir:          "/var/www/gateway/dist",
 				Expires:            "30d",
 				AntiLeechEnabled:   true,
-				AntiLeechDomains:   []string{"gateway.demo.local", "*.demo.local"},
+				AntiLeechDomains:   []string{"gateway.example.com", "*.example.com"},
 				AntiLeechAllowNone: true,
 				WafMode:            "off",
 			},
 		},
 	}
 
-	// Verify live preview endpoint generates multi-location, upstream, limit_req_zone & per-location WAF directives
 	code, prevResp, _ := doJSON(t, ts, tok, http.MethodPost, "/api/v1/nginx/sites/preview", siteReq)
 	if code != http.StatusOK {
 		t.Fatalf("preview site conf failed: %v", prevResp)
@@ -362,13 +385,13 @@ func TestEndToEndControlPlane(t *testing.T) {
 		t.Fatalf("save managed site failed: %v", siteResp)
 	}
 
-	// Attempt saving broken raw config (unclosed brace '{') and verify atomic rollback restores intact file!
+	// Attempt saving broken raw config (unclosed brace '{') and verify atomic rollback restores intact file
 	mainConf := cfg.Snapshot().Nginx.MainConfPath
 	origBytes, _ := os.ReadFile(mainConf)
 
 	code, badSaveResp, _ := doJSON(t, ts, tok, http.MethodPut, "/api/v1/nginx/file-content", map[string]string{
 		"path":    mainConf,
-		"content": "http {\n    server {\n        listen 80;\n", // deliberately missing closing braces!
+		"content": "http {\n    server {\n        listen 80;\n",
 	})
 	if code == http.StatusOK {
 		t.Fatalf("expected syntax error rejection on unclosed braces, got 200: %v", badSaveResp)
@@ -380,31 +403,38 @@ func TestEndToEndControlPlane(t *testing.T) {
 	}
 
 	// 7. Test Traffic Statistics Page APIs (Day / Week / Month / Custom Date Range & Host Filter)
-	code, seedResp, _ := doJSON(t, ts, tok, http.MethodPost, "/api/v1/stats/demo-seed", map[string]int{"days": 30})
-	if code != http.StatusOK {
-		t.Fatalf("demo-seed failed: %v", seedResp)
-	}
+	now := time.Now()
+	traffic.RecordDelta(store.TrafficDelta{
+		Timestamp:   now.Unix(),
+		Host:        "gateway.example.com",
+		TotalReqs:   120,
+		BlockedReqs: 8,
+		UVDelta:     35,
+		BytesSent:   512000,
+		Status2xx:   110,
+		Status3xx:   2,
+		Status4xx:   8,
+	})
 
-	// Today (hourly 24 buckets)
 	code, todayRep, _ := doJSON(t, ts, tok, http.MethodGet, "/api/v1/stats/traffic?period=today", nil)
 	if code != http.StatusOK || todayRep["granularity"] != "hour" || len(todayRep["series"].([]any)) != 24 {
 		t.Fatalf("unexpected today report: %v", todayRep)
 	}
+	todaySummary := todayRep["summary"].(map[string]any)
+	if int(todaySummary["total_reqs"].(float64)) != 120 {
+		t.Fatalf("expected recorded traffic total_reqs=120, got %v", todaySummary["total_reqs"])
+	}
 
-	// Week (7d -> 7 daily rows)
 	code, weekRep, _ := doJSON(t, ts, tok, http.MethodGet, "/api/v1/stats/traffic?period=7d", nil)
 	if code != http.StatusOK || weekRep["granularity"] != "day" || len(weekRep["daily_rows"].([]any)) != 7 {
 		t.Fatalf("unexpected 7d report: %v", weekRep)
 	}
 
-	// Month (30d -> 30 daily rows)
-	code, monthRep, _ := doJSON(t, ts, tok, http.MethodGet, "/api/v1/stats/traffic?period=30d&host=shop.demo.local", nil)
+	code, monthRep, _ := doJSON(t, ts, tok, http.MethodGet, "/api/v1/stats/traffic?period=30d&host=gateway.example.com", nil)
 	if code != http.StatusOK || len(monthRep["daily_rows"].([]any)) != 30 {
 		t.Fatalf("unexpected 30d host report: %v", monthRep)
 	}
 
-	// Custom date range (5 days)
-	now := time.Now()
 	sDate := now.AddDate(0, 0, -4).Format("2006-01-02")
 	eDate := now.Format("2006-01-02")
 	code, customRep, _ := doJSON(t, ts, tok, http.MethodGet,
@@ -425,6 +455,7 @@ func TestEndToEndControlPlane(t *testing.T) {
 	}
 
 	// 9. Test Custom Per-Domain + URL Path CC Protection (>10 reqs -> Auto IP Blacklist)
+	wafsync.ResetSimulatorCounters()
 	code, ccSaveResp, _ := doJSON(t, ts, tok, http.MethodPost, "/api/v1/waf/custom-rules", map[string]any{
 		"id":              "CR-CC-SMS",
 		"name":            "指定域名短信接口超10次自动永久拉黑IP",
@@ -436,7 +467,7 @@ func TestEndToEndControlPlane(t *testing.T) {
 		"permanent_ban":   true,
 		"priority":        10,
 		"conditions": []map[string]string{
-			{"field": "host", "op": "eq", "value": "api.shop.local"},
+			{"field": "host", "op": "eq", "value": "api.example.com"},
 			{"field": "uri", "op": "prefix", "value": "/api/sms/send"},
 		},
 	})
@@ -444,66 +475,55 @@ func TestEndToEndControlPlane(t *testing.T) {
 		t.Fatalf("save custom CC rule failed: %v", ccSaveResp)
 	}
 
-	// Other domain with same URI path should NOT match CR-CC-SMS even at 15 burst requests
-	code, otherDomSim, _ := doJSON(t, ts, tok, http.MethodPost, "/api/v1/waf/simulate", map[string]any{
-		"client_ip":    "198.51.100.20",
-		"host":         "other.shop.local",
-		"method":       "POST",
-		"uri":          "/api/sms/send",
-		"repeat_count": 15,
-		"record_to_db": true,
-	})
-	if code != http.StatusOK || otherDomSim["matched"] == true {
-		t.Fatalf("expected non-matching host to pass without triggering domain CC rule: %v", otherDomSim)
-	}
+	ccSnap, _ := meta.BuildSyncPayload()
 
-	// First 10 requests within window from 198.51.100.99 to api.shop.local/api/sms/send MUST pass
-	for i := 1; i <= 10; i++ {
-		code, okSim, _ := doJSON(t, ts, tok, http.MethodPost, "/api/v1/waf/simulate", map[string]any{
-			"client_ip":    "198.51.100.99",
-			"host":         "api.shop.local",
-			"method":       "POST",
-			"uri":          "/api/sms/send?phone=13800000000",
-			"record_to_db": true,
+	// Other domain with same URI path must NOT match CR-CC-SMS
+	for i := 0; i < 15; i++ {
+		otherRes, _ := wafsync.Simulate(ccSnap, wafsync.SimulateRequest{
+			ClientIP: "198.51.100.20",
+			Host:     "other.example.com",
+			Method:   "POST",
+			URI:      "/api/sms/send",
 		})
-		if code != http.StatusOK || okSim["matched"] == true {
-			t.Fatalf("expected request #%d (<=10 threshold) to be allowed, got: %v", i, okSim)
+		if otherRes.Matched {
+			t.Fatalf("expected non-matching host to pass without triggering domain CC rule: %+v", otherRes)
 		}
 	}
 
-	// 11th request exceeds 10 threshold -> MUST block with attack_type="cc" and permanently blacklist IP!
-	code, hit11Sim, _ := doJSON(t, ts, tok, http.MethodPost, "/api/v1/waf/simulate", map[string]any{
-		"client_ip":    "198.51.100.99",
-		"host":         "api.shop.local",
-		"method":       "POST",
-		"uri":          "/api/sms/send?phone=13800000000",
-		"record_to_db": true,
-	})
-	if code != http.StatusOK || hit11Sim["matched"] != true || hit11Sim["rule_id"] != "CR-CC-SMS" || hit11Sim["attack_type"] != "cc" {
-		t.Fatalf("expected 11th request to trigger CR-CC-SMS CC block, got: %v", hit11Sim)
+	// First 10 requests within window from 198.51.100.99 to api.example.com/api/sms/send MUST pass
+	for i := 1; i <= 10; i++ {
+		okRes, _ := wafsync.Simulate(ccSnap, wafsync.SimulateRequest{
+			ClientIP: "198.51.100.99",
+			Host:     "api.example.com",
+			Method:   "POST",
+			URI:      "/api/sms/send?phone=13800000000",
+		})
+		if okRes.Matched {
+			t.Fatalf("expected request #%d (<=10 threshold) to be allowed, got: %+v", i, okRes)
+		}
 	}
+
+	// 11th request exceeds 10 threshold -> MUST block with attack_type="cc" and auto-persist permanent IP blacklist
+	hit11Res, hit11Ev := wafsync.Simulate(ccSnap, wafsync.SimulateRequest{
+		ClientIP: "198.51.100.99",
+		Host:     "api.example.com",
+		Method:   "POST",
+		URI:      "/api/sms/send?phone=13800000000",
+	})
+	if !hit11Res.Matched || hit11Res.RuleID != "CR-CC-SMS" || hit11Res.AttackType != "cc" {
+		t.Fatalf("expected 11th request to trigger CR-CC-SMS CC block, got: %+v", hit11Res)
+	}
+	pusher.HandleModuleEvent(hit11Ev)
 
 	// Subsequent request from 198.51.100.99 to ANY normal page must now hit IP-BLACKLIST
-	code, afterBanSim, _ := doJSON(t, ts, tok, http.MethodPost, "/api/v1/waf/simulate", map[string]any{
-		"client_ip": "198.51.100.99",
-		"host":      "api.shop.local",
-		"method":    "GET",
-		"uri":       "/index.html",
+	afterBanSnap, _ := meta.BuildSyncPayload()
+	afterBanRes, _ := wafsync.Simulate(afterBanSnap, wafsync.SimulateRequest{
+		ClientIP: "198.51.100.99",
+		Host:     "api.example.com",
+		Method:   "GET",
+		URI:      "/index.html",
 	})
-	if code != http.StatusOK || afterBanSim["matched"] != true || afterBanSim["rule_id"] != "IP-BLACKLIST" {
-		t.Fatalf("expected auto-blacklisted IP 198.51.100.99 to hit IP-BLACKLIST, got: %v", afterBanSim)
-	}
-
-	// Test seeded 1-second >10 reqs temporary dynamic ban rule (CR-1003) via burst repeat_count=12
-	code, burstSim, _ := doJSON(t, ts, tok, http.MethodPost, "/api/v1/waf/simulate", map[string]any{
-		"client_ip":    "198.51.100.55",
-		"host":         "shop.demo.local",
-		"method":       "POST",
-		"uri":          "/api/sms/send",
-		"repeat_count": 12,
-		"record_to_db": true,
-	})
-	if code != http.StatusOK || burstSim["matched"] != true || burstSim["rule_id"] != "CR-1003" {
-		t.Fatalf("expected burst 12 req/s to trigger CR-1003 dynamic ban, got: %v", burstSim)
+	if !afterBanRes.Matched || afterBanRes.RuleID != "IP-BLACKLIST" {
+		t.Fatalf("expected auto-blacklisted IP 198.51.100.99 to hit IP-BLACKLIST, got: %+v", afterBanRes)
 	}
 }

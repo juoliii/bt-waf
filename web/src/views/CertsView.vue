@@ -62,14 +62,14 @@ async function saveAutoRenewSettings() {
 }
 
 async function generateSelfSigned() {
-  const dom = prompt('请输入测试证书绑定域名（多个用空格分隔）：', 'demo.local *.demo.local')
+  const dom = prompt('请输入证书绑定域名（多个域名用空格或逗号分隔）：', '')
   if (!dom) return
   try {
     await api('/api/v1/certs/self-signed', {
       method: 'POST',
       body: { domains: dom.split(/[\s,]+/).filter(Boolean) },
     })
-    toast('365 天测试自签名证书已生成，可在站点管理中直接绑定 HTTPS！')
+    toast('365 天自签名证书已生成，可在站点管理中绑定 HTTPS')
     loadData()
   } catch (err: any) {
     toast(err.message, 'error')
@@ -149,7 +149,7 @@ onMounted(loadData)
       <div class="card-header" style="flex-wrap: wrap">
         <div class="card-title">🔐 SSL / TLS 证书托管库</div>
         <div style="display: flex; gap: 8px">
-          <button class="btn btn-sm" @click="generateSelfSigned">⚡ 生成测试自签名证书</button>
+          <button class="btn btn-sm" @click="generateSelfSigned">生成自签名证书</button>
           <button class="btn btn-sm btn-primary" @click="uploadModalOpen = true">+ 手动上传 PEM 证书</button>
         </div>
       </div>
@@ -169,7 +169,7 @@ onMounted(loadData)
           <tbody>
             <tr v-if="!certs.length">
               <td colspan="7" class="empty-state">
-                暂未添加 SSL 证书（支持上传已有 PEM/KEY 证书或一键生成测试自签名证书）
+                暂未添加 SSL 证书（支持上传 PEM/KEY 证书、ACME 签发或生成内网自签名证书）
               </td>
             </tr>
             <tr v-for="c in certs" :key="c.id">

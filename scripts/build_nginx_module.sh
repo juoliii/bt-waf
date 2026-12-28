@@ -26,6 +26,15 @@ if [[ -z "${NGINX_BIN}" || ! -x "${NGINX_BIN}" ]]; then
   exit 1
 fi
 
+for cmd in gcc make curl tar; do
+  if ! command -v "${cmd}" >/dev/null 2>&1; then
+    echo "[ERROR] Missing required build tool: ${cmd}"
+    echo "Please install Nginx module build dependencies first, e.g.:"
+    echo "  sudo apt update && sudo apt install -y build-essential && sudo apt install -y libpcre3-dev zlib1g-dev libssl-dev"
+    exit 1
+  fi
+done
+
 V_OUT="$("${NGINX_BIN}" -V 2>&1)"
 NGX_VER="$(echo "${V_OUT}" | sed -n 's/.*nginx\/\([0-9.]*\).*/\1/p' | head -n1)"
 

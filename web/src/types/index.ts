@@ -400,22 +400,3 @@ export interface CertAutoRenewConfig {
   renew_before_days: number
   check_interval_hours: number
 }
-
-export interface SimulateResponse {
-  matched: boolean
-  effective_mode: string
-  action: string
-  rule_id: string
-  attack_type: string
-  matched_field: string
-  matched_payload: string
-  normalized_uri: string
-  normalized_args: string
-  request_id: string
-  current_hits?: number
-  rate_threshold?: number
-  rate_window_sec?: number
-  auto_banned_sec?: number
-  permanent_banned?: boolean
-  burst_tested?: number
-}

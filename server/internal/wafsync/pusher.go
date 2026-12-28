@@ -28,7 +28,7 @@ type RulePusher struct {
 	lastStats       model.ModuleLiveStats
 	prevTotalReqs   int64
 	prevSiteTraffic map[string]model.SiteTrafficRaw
-	localMockBans   map[string]model.DynamicBanEntry
+	pendingBans     map[string]model.DynamicBanEntry
 	permBanSeen     map[string]int64
 	stopCh          chan struct{}
 	wg              sync.WaitGroup
@@ -42,7 +42,7 @@ func NewRulePusher(cfg *config.AppConfig, meta *store.MetaStore, pipeline *store
 		traffic:         traffic,
 		client:          &http.Client{Timeout: 3 * time.Second},
 		prevSiteTraffic: make(map[string]model.SiteTrafficRaw),
-		localMockBans:   make(map[string]model.DynamicBanEntry),
+		pendingBans:     make(map[string]model.DynamicBanEntry),
 		permBanSeen:     make(map[string]int64),
 		stopCh:          make(chan struct{}),
 	}
@@ -130,9 +130,9 @@ func (p *RulePusher) BanIP(ip string, ttlSec int, reason string) error {
 		"reason":  reason,
 	})
 	if err != nil {
-		// Mirror locally when Nginx module is offline (e.g., local Windows dev)
+		// Cache pending ban locally until Nginx dynamic module connects
 		p.mu.Lock()
-		p.localMockBans[ip] = model.DynamicBanEntry{
+		p.pendingBans[ip] = model.DynamicBanEntry{
 			IP:       ip,
 			ExpireAt: time.Now().Unix() + int64(ttlSec),
 			Hits:     1,
@@ -147,7 +147,7 @@ func (p *RulePusher) BanIP(ip string, ttlSec int, reason string) error {
 
 func (p *RulePusher) UnbanIP(ip string) error {
 	p.mu.Lock()
-	delete(p.localMockBans, ip)
+	delete(p.pendingBans, ip)
 	delete(p.permBanSeen, ip)
 	p.mu.Unlock()
 
@@ -305,8 +305,8 @@ func (p *RulePusher) GetLiveStats() model.ModuleLiveStats {
 	st := p.lastStats
 	if !st.Connected {
 		now := time.Now().Unix()
-		bans := make([]model.DynamicBanEntry, 0, len(p.localMockBans))
-		for _, b := range p.localMockBans {
+		bans := make([]model.DynamicBanEntry, 0, len(p.pendingBans))
+		for _, b := range p.pendingBans {
 			if b.ExpireAt > now {
 				bans = append(bans, b)
 			}

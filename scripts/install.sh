@@ -43,12 +43,23 @@ if [[ ! -f "${DIST_DIR}/ngx_http_btwaf_module.so" ]]; then
   NGINX_BIN="${NGINX_BIN}" bash "${SCRIPT_DIR}/build_nginx_module.sh"
 fi
 
-SERVER_BIN="${DIST_DIR}/bt-waf-server-linux-amd64"
+HOST_ARCH="amd64"
+case "$(uname -m)" in
+  aarch64|arm64) HOST_ARCH="arm64" ;;
+  armv7l|armv6l) HOST_ARCH="arm" ;;
+esac
+
+SERVER_BIN="${DIST_DIR}/bt-waf-server-linux-${HOST_ARCH}"
 if [[ ! -f "${SERVER_BIN}" && -f "${DIST_DIR}/bt-waf-server" ]]; then
   SERVER_BIN="${DIST_DIR}/bt-waf-server"
 fi
 if [[ ! -f "${SERVER_BIN}" ]]; then
-  echo "[ERROR] Control plane binary not found at ${SERVER_BIN}. Build it first (scripts/build_all.ps1 or go build)."
+  echo "[INFO] Go control plane binary not found in dist/, building via scripts/build_go.sh ..."
+  bash "${SCRIPT_DIR}/build_go.sh" --arch "${HOST_ARCH}"
+  SERVER_BIN="${DIST_DIR}/bt-waf-server-linux-${HOST_ARCH}"
+fi
+if [[ ! -f "${SERVER_BIN}" ]]; then
+  echo "[ERROR] Control plane binary not found at ${SERVER_BIN}. Build it first: bash scripts/build_go.sh"
   exit 1
 fi
 
@@ -98,7 +109,7 @@ if "${NGINX_BIN}" -t -c "${NGX_CONF}"; then
   echo "======================================================================"
   echo "[SUCCESS] BT-WAF mounted cleanly into existing Nginx!"
   echo "  Panel URL       : http://<server-ip>:9443"
-  echo "  Default Login   : admin / btwaf123"
+  echo "  Admin Setup     : Open Panel URL to initialize your admin account"
   echo "  Config Backup   : ${BACKUP_CONF}"
   echo "======================================================================"
 else

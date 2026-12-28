@@ -21,7 +21,6 @@ const selectedHost = ref('')
 
 const report = ref<TrafficStatsReport | null>(null)
 const loading = ref(false)
-const seeding = ref(false)
 const hoverIdx = ref<number | null>(null)
 
 function fmtBytes(bytes?: number): string {
@@ -78,19 +77,6 @@ function selectPeriod(p: PeriodType) {
     endDate.value = localDateStr(0)
   }
   fetchReport()
-}
-
-async function seedDemoData() {
-  seeding.value = true
-  try {
-    await api('/api/v1/stats/demo-seed', { method: 'POST', body: { days: 30 } })
-    toast('已生成近 30 天多站点模拟访问统计数据，可切换日/周/月/自定义时段体验！')
-    fetchReport()
-  } catch (err: any) {
-    toast(err.message, 'error')
-  } finally {
-    seeding.value = false
-  }
 }
 
 function exportCSV() {
@@ -255,9 +241,7 @@ onMounted(fetchReport)
               {{ h }}
             </option>
           </select>
-          <button class="btn btn-sm" :disabled="seeding" @click="seedDemoData">
-            {{ seeding ? '生成中...' : '✨ 生成近 30 天演示数据' }}
-          </button>
+          <button class="btn btn-sm" @click="fetchReport">刷新</button>
           <button class="btn btn-sm btn-primary" @click="exportCSV">📥 导出 CSV 报表</button>
         </div>
       </div>
@@ -322,7 +306,7 @@ onMounted(fetchReport)
         <div v-if="!chartModel || report.summary.total_reqs === 0" class="empty-state" style="padding: 46px 16px">
           所选时间段 ({{ report.start_date }} 至 {{ report.end_date }}) 暂无访问请求统计数据。<br />
           <span style="font-size: 12px">
-            挂载 Linux Nginx 模块后将自动采集真实站点流量；也可点击右上角“✨ 生成近 30 天演示数据”立即体验日/周/月报表。
+            挂载 Nginx 动态模块并产生站点访问流量后，系统将按小时与按天自动汇总统计。
           </span>
         </div>
 

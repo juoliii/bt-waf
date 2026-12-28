@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"btwaf/server/internal/model"
-	"btwaf/server/internal/store"
-	"btwaf/server/internal/wafsync"
 )
 
 // --- WAF Policy & Rules Handlers ---
@@ -52,99 +50,6 @@ func (s *Server) handleForceSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-func (s *Server) handleSimulate(w http.ResponseWriter, r *http.Request) {
-	var req wafsync.SimulateRequest
-	if err := decodeBody(r, &req); err != nil {
-		writeErr(w, http.StatusBadRequest, "请求参数无效")
-		return
-	}
-	repeat := req.RepeatCount
-	if repeat <= 0 {
-		repeat = 1
-	}
-	if repeat > 200 {
-		repeat = 200
-	}
-
-	snap, err := s.meta.BuildSyncPayload()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	var lastRes wafsync.SimulateResponse
-	var firstHitRes *wafsync.SimulateResponse
-	var totalReqs, blkReqs, monReqs, s2Reqs, s4Reqs int64
-
-	for i := 0; i < repeat; i++ {
-		dynBans := s.pusher.GetLiveStats().ActiveDynamicBans
-		simRes, ev := wafsync.SimulateWithBans(snap, req, dynBans)
-		lastRes = simRes
-
-		if simRes.Matched && firstHitRes == nil {
-			copied := simRes
-			firstHitRes = &copied
-		}
-
-		if req.RecordToDB {
-			totalReqs++
-			if simRes.Matched {
-				s.logs.Ingest(ev)
-			}
-			if simRes.Matched && simRes.Action == "block" {
-				blkReqs++
-				s4Reqs++
-				if simRes.AutoBannedSec > 0 || simRes.PermanentBanned {
-					ttl := simRes.AutoBannedSec
-					if ttl <= 0 {
-						ttl = 3600
-					}
-					if simRes.PermanentBanned {
-						ttl = 86400 * 365
-					}
-					clientIP := req.ClientIP
-					if clientIP == "" {
-						clientIP = ev.ClientIP
-					}
-					_ = s.pusher.BanIP(clientIP, ttl, simRes.RuleID)
-				}
-				if simRes.PermanentBanned {
-					s.pusher.HandleModuleEvent(ev)
-					if nextSnap, err := s.meta.BuildSyncPayload(); err == nil {
-						snap = nextSnap
-					}
-				}
-			} else {
-				if simRes.Matched {
-					monReqs++
-				}
-				s2Reqs++
-			}
-		}
-	}
-
-	if req.RecordToDB && s.traffic != nil && totalReqs > 0 {
-		s.traffic.RecordDelta(store.TrafficDelta{
-			Timestamp:     time.Now().Unix(),
-			Host:          req.Host,
-			TotalReqs:     totalReqs,
-			BlockedReqs:   blkReqs,
-			MonitoredReqs: monReqs,
-			UVDelta:       1,
-			BytesSent:     totalReqs * 4096,
-			Status2xx:     s2Reqs,
-			Status4xx:     s4Reqs,
-		})
-	}
-
-	finalRes := lastRes
-	if firstHitRes != nil {
-		finalRes = *firstHitRes
-	}
-	finalRes.BurstTested = repeat
-	writeJSON(w, http.StatusOK, finalRes)
 }
 
 func (s *Server) handleListIPRules(w http.ResponseWriter, r *http.Request) {
@@ -320,7 +225,6 @@ func (s *Server) handleSaveCustomRule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	wafsync.ResetSimulatorCounters()
 	_ = s.pusher.SyncNow()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": cr.ID})
 }
