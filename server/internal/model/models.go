@@ -651,3 +651,33 @@ type TrafficStatsReport struct {
 	DailyRows      []TrafficBucketPoint `json:"daily_rows"`
 	TopHosts       []HostTrafficRank    `json:"top_hosts"`
 }
+
+// SiteTrafficStatItem represents multi-metric aggregated traffic & WAF stats for a single site/domain.
+type SiteTrafficStatItem struct {
+	Host          string `json:"host"`
+	SiteName      string `json:"site_name"`
+	Managed       bool   `json:"managed"`
+	WafMode       string `json:"waf_mode"`
+	TotalReqs     int64  `json:"total_reqs"`
+	NormalReqs    int64  `json:"normal_reqs"`
+	BlockedReqs   int64  `json:"blocked_reqs"`
+	MonitoredReqs int64  `json:"monitored_reqs"`
+	UVCount       int64  `json:"uv_count"`
+	BytesSent     int64  `json:"bytes_sent"`
+	Status2xx     int64  `json:"status_2xx"`
+	Status3xx     int64  `json:"status_3xx"`
+	Status4xx     int64  `json:"status_4xx"`
+	Status5xx     int64  `json:"status_5xx"`
+}
+
+type SiteTrafficReport struct {
+	Period         string                `json:"period"`
+	StartDate      string                `json:"start_date"`
+	EndDate        string                `json:"end_date"`
+	DaysCount      int                   `json:"days_count"`
+	DatabaseDriver string                `json:"database_driver"`
+	TotalSites     int                   `json:"total_sites"`
+	ActiveSites    int                   `json:"active_sites"`
+	Summary        TrafficBucketPoint    `json:"summary"`
+	Sites          []SiteTrafficStatItem `json:"sites"`
+}

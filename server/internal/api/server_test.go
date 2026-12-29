@@ -490,6 +490,44 @@ func TestEndToEndControlPlane(t *testing.T) {
 		t.Fatalf("unexpected custom range report: %v", customRep)
 	}
 
+	// 7b. Test Site-Dimension Statistics Report (/api/v1/stats/sites) across Today / Week / Month / Custom
+	traffic.RecordDelta(store.TrafficDelta{
+		Timestamp:   now.Unix(),
+		Host:        "shop.example.com",
+		TotalReqs:   80,
+		BlockedReqs: 5,
+		UVDelta:     22,
+		BytesSent:   204800,
+		Status2xx:   75,
+		Status4xx:   5,
+	})
+
+	for _, p := range []string{
+		"today",
+		"7d",
+		"30d",
+		"custom&start_date=" + sDate + "&end_date=" + eDate,
+	} {
+		code, siteStatsResp, rawSiteBytes := doJSON(t, ts, tok, http.MethodGet, "/api/v1/stats/sites?period="+p, nil)
+		if code != http.StatusOK {
+			t.Fatalf("site stats period=%s failed: %v", p, siteStatsResp)
+		}
+		var parsed model.SiteTrafficReport
+		if err := json.Unmarshal(rawSiteBytes, &parsed); err != nil {
+			t.Fatalf("unmarshal site stats failed: %v", err)
+		}
+		// Should include gateway.example.com (160 PV), shop.example.com (80 PV), and www.gateway.example.com (managed 0 PV)
+		if parsed.Summary.TotalReqs != 240 || parsed.ActiveSites != 2 || parsed.TotalSites < 3 {
+			t.Fatalf("unexpected site stats summary for %s: %+v", p, parsed)
+		}
+		if parsed.Sites[0].Host != "gateway.example.com" || !parsed.Sites[0].Managed || parsed.Sites[0].TotalReqs != 160 {
+			t.Fatalf("unexpected top site row: %+v", parsed.Sites[0])
+		}
+		if parsed.Sites[1].Host != "shop.example.com" || parsed.Sites[1].NormalReqs != 75 || parsed.Sites[1].UVCount != 22 {
+			t.Fatalf("unexpected second site row: %+v", parsed.Sites[1])
+		}
+	}
+
 	// 8. Test Custom MySQL Connectivity Endpoint validation (invalid DB name rejected cleanly)
 	code, mysqlErrResp, _ := doJSON(t, ts, tok, http.MethodPost, "/api/v1/settings/test-mysql", map[string]any{
 		"host":     "127.0.0.1",

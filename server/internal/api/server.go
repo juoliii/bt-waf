@@ -180,6 +180,7 @@ func (s *Server) Handler() http.Handler {
 	// Attack Audit Logs & Access Traffic Statistics
 	mux.HandleFunc("GET /api/v1/logs", s.authMiddleware(s.handleQueryLogs))
 	mux.HandleFunc("GET /api/v1/stats/traffic", s.authMiddleware(s.handleTrafficStats))
+	mux.HandleFunc("GET /api/v1/stats/sites", s.authMiddleware(s.handleSiteTrafficStats))
 
 	// SSL Certificates & Optional Auto-Renewal
 	mux.HandleFunc("GET /api/v1/certs", s.authMiddleware(s.handleListCerts))
@@ -532,6 +533,89 @@ func (s *Server) handleTrafficStats(w http.ResponseWriter, r *http.Request) {
 		Granularity: q.Get("granularity"),
 		Host:        q.Get("host"),
 	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
+func (s *Server) handleSiteTrafficStats(w http.ResponseWriter, r *http.Request) {
+	if s.traffic == nil {
+		writeErr(w, http.StatusInternalServerError, "traffic statistics store not initialized")
+		return
+	}
+	if s.pusher != nil {
+		s.pusher.RefreshStatsIfStale(500 * time.Millisecond)
+	}
+
+	globalMode := "block"
+	if pol, err := s.meta.GetGlobalPolicy(); err == nil && pol.GlobalMode != "" {
+		globalMode = pol.GlobalMode
+	}
+
+	overrideMap := make(map[string]string)
+	if ovs, err := s.meta.ListSiteWafOverrides(); err == nil {
+		for _, ov := range ovs {
+			overrideMap[strings.ToLower(strings.TrimSpace(ov.Host))] = ov.Mode
+		}
+	}
+
+	known := make(map[string]model.SiteTrafficStatItem)
+	if s.nginxMgr != nil {
+		for _, ds := range s.nginxMgr.DiscoverExistingSites() {
+			for _, dom := range ds.ServerNames {
+				clean := strings.ToLower(strings.TrimSpace(dom))
+				if clean == "" || clean == "_" || strings.Contains(clean, "*") {
+					continue
+				}
+				mode := ds.WafMode
+				if ovMode, ok := overrideMap[clean]; ok && ovMode != "" {
+					mode = ovMode
+				}
+				if mode == "" || mode == "inherit" {
+					mode = globalMode
+				}
+				known[clean] = model.SiteTrafficStatItem{
+					Host:     clean,
+					SiteName: clean,
+					Managed:  false,
+					WafMode:  mode,
+				}
+			}
+		}
+	}
+
+	if managed, err := s.meta.ListManagedSites(); err == nil {
+		for _, ms := range managed {
+			mode := ms.WafMode
+			if mode == "" || mode == "inherit" {
+				mode = globalMode
+			}
+			for _, dom := range ms.Domains {
+				clean := strings.ToLower(strings.TrimSpace(dom))
+				if clean == "" || clean == "_" || strings.Contains(clean, "*") {
+					continue
+				}
+				if ovMode, ok := overrideMap[clean]; ok && ovMode != "" {
+					mode = ovMode
+				}
+				known[clean] = model.SiteTrafficStatItem{
+					Host:     clean,
+					SiteName: ms.Name,
+					Managed:  true,
+					WafMode:  mode,
+				}
+			}
+		}
+	}
+
+	q := r.URL.Query()
+	report, err := s.traffic.QuerySiteReport(model.TrafficStatsQuery{
+		Period:    q.Get("period"),
+		StartDate: q.Get("start_date"),
+		EndDate:   q.Get("end_date"),
+	}, known)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return

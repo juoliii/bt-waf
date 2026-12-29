@@ -114,6 +114,35 @@ export interface TrafficStatsReport {
   top_hosts: HostTrafficRank[]
 }
 
+export interface SiteTrafficStatItem {
+  host: string
+  site_name: string
+  managed: boolean
+  waf_mode: string
+  total_reqs: number
+  normal_reqs: number
+  blocked_reqs: number
+  monitored_reqs: number
+  uv_count: number
+  bytes_sent: number
+  status_2xx: number
+  status_3xx: number
+  status_4xx: number
+  status_5xx: number
+}
+
+export interface SiteTrafficReport {
+  period: string
+  start_date: string
+  end_date: string
+  days_count: number
+  database_driver: string
+  total_sites: number
+  active_sites: number
+  summary: TrafficBucketPoint
+  sites: SiteTrafficStatItem[]
+}
+
 export interface WafGlobalPolicy {
   version: number
   global_mode: 'block' | 'monitor' | 'off'

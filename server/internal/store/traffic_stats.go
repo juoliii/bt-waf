@@ -563,3 +563,121 @@ func (s *TrafficStatsStore) QueryReport(q model.TrafficStatsQuery) (model.Traffi
 
 	return report, nil
 }
+
+// QuerySiteReport aggregates PV, UV, normal requests, WAF blocks, status codes, and bandwidth
+// grouped by site/domain over the selected period (today / yesterday / 7d / 30d / custom).
+func (s *TrafficStatsStore) QuerySiteReport(
+	q model.TrafficStatsQuery,
+	knownSites map[string]model.SiteTrafficStatItem,
+) (model.SiteTrafficReport, error) {
+	startDay, endDay, period, _ := resolveDateRange(q)
+	startStr := startDay.Format("2006-01-02")
+	endStr := endDay.Format("2006-01-02")
+	daysCount := int(endDay.Sub(startDay).Hours()/24) + 1
+
+	s.mu.RLock()
+	db := s.db
+	dialect := s.dialect
+	s.mu.RUnlock()
+
+	report := model.SiteTrafficReport{
+		Period:         period,
+		StartDate:      startStr,
+		EndDate:        endStr,
+		DaysCount:      daysCount,
+		DatabaseDriver: dialect,
+		Sites:          []model.SiteTrafficStatItem{},
+	}
+
+	siteMap := make(map[string]*model.SiteTrafficStatItem)
+	for h, meta := range knownSites {
+		clean := strings.ToLower(strings.TrimSpace(h))
+		if clean == "" || clean == "_" || strings.Contains(clean, "*") {
+			continue
+		}
+		cp := meta
+		cp.Host = clean
+		siteMap[clean] = &cp
+	}
+
+	rows, err := db.Query(`
+		SELECT host,
+		       COALESCE(SUM(total_reqs), 0),
+		       COALESCE(SUM(normal_reqs), 0),
+		       COALESCE(SUM(blocked_reqs), 0),
+		       COALESCE(SUM(monitored_reqs), 0),
+		       COALESCE(SUM(uv_count), 0),
+		       COALESCE(SUM(bytes_sent), 0),
+		       COALESCE(SUM(status_2xx), 0),
+		       COALESCE(SUM(status_3xx), 0),
+		       COALESCE(SUM(status_4xx), 0),
+		       COALESCE(SUM(status_5xx), 0)
+		FROM btwaf_traffic_hourly
+		WHERE stat_date >= ? AND stat_date <= ?
+		GROUP BY host`, startStr, endStr)
+	if err != nil {
+		return report, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var host string
+		var tot, norm, blk, mon, uv, bytes, s2, s3, s4, s5 int64
+		if err := rows.Scan(&host, &tot, &norm, &blk, &mon, &uv, &bytes, &s2, &s3, &s4, &s5); err != nil {
+			continue
+		}
+		clean := strings.ToLower(strings.TrimSpace(host))
+		if clean == "" {
+			clean = "default"
+		}
+		it, ok := siteMap[clean]
+		if !ok {
+			it = &model.SiteTrafficStatItem{
+				Host:     clean,
+				SiteName: clean,
+			}
+			if clean == "default" {
+				it.SiteName = "默认未绑定域名请求"
+			}
+			siteMap[clean] = it
+		}
+		it.TotalReqs += tot
+		it.NormalReqs += norm
+		it.BlockedReqs += blk
+		it.MonitoredReqs += mon
+		it.UVCount += uv
+		it.BytesSent += bytes
+		it.Status2xx += s2
+		it.Status3xx += s3
+		it.Status4xx += s4
+		it.Status5xx += s5
+
+		report.Summary.TotalReqs += tot
+		report.Summary.NormalReqs += norm
+		report.Summary.BlockedReqs += blk
+		report.Summary.MonitoredReqs += mon
+		report.Summary.UVCount += uv
+		report.Summary.BytesSent += bytes
+		report.Summary.Status2xx += s2
+		report.Summary.Status3xx += s3
+		report.Summary.Status4xx += s4
+		report.Summary.Status5xx += s5
+	}
+
+	for _, it := range siteMap {
+		if it.TotalReqs > 0 {
+			report.ActiveSites++
+		}
+		report.Sites = append(report.Sites, *it)
+	}
+
+	sort.Slice(report.Sites, func(i, j int) bool {
+		if report.Sites[i].TotalReqs != report.Sites[j].TotalReqs {
+			return report.Sites[i].TotalReqs > report.Sites[j].TotalReqs
+		}
+		return report.Sites[i].Host < report.Sites[j].Host
+	})
+	report.TotalSites = len(report.Sites)
+
+	return report, nil
+}
