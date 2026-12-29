@@ -111,6 +111,14 @@ typedef struct {
     uint8_t             scanner_enabled;
     uint8_t             upload_enabled;
 
+    uint32_t            sqli_ban_sec;
+    uint32_t            xss_ban_sec;
+    uint32_t            rce_ban_sec;
+    uint32_t            traversal_ban_sec;
+    uint32_t            sensitive_ban_sec;
+    uint32_t            scanner_ban_sec;
+    uint32_t            upload_ban_sec;
+
     uint16_t            trusted_proxy_count;
     btwaf_cidr_t        trusted_proxies[BTWAF_MAX_TRUSTED_PROXIES];
 

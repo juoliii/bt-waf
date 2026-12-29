@@ -758,7 +758,7 @@ btwaf_inspect_request(ngx_http_request_t *r, ngx_shm_zone_t *shm_zone,
     if (snap->scanner_enabled && ua_s[0] != '\0' && !btwaf_is_rule_exempt(snap, uri_s, "SCANNER-UA")) {
         hit = btwaf_detect_scanner_ua(ua_s);
         if (hit != NULL) {
-            btwaf_record_hit(res, "SCANNER-UA", "scanner", BTWAF_ACTION_BLOCK, 300, "user-agent", hit);
+            btwaf_record_hit(res, "SCANNER-UA", "scanner", BTWAF_ACTION_BLOCK, snap->scanner_ban_sec, "user-agent", hit);
             return NGX_DECLINED;
         }
     }
@@ -767,7 +767,7 @@ btwaf_inspect_request(ngx_http_request_t *r, ngx_shm_zone_t *shm_zone,
     if (snap->sensitive_enabled && !btwaf_is_rule_exempt(snap, uri_s, "SENSITIVE-FILE")) {
         hit = btwaf_detect_sensitive_uri(uri_s);
         if (hit != NULL) {
-            btwaf_record_hit(res, "SENSITIVE-FILE", "sensitive", BTWAF_ACTION_BLOCK, 0, "uri", hit);
+            btwaf_record_hit(res, "SENSITIVE-FILE", "sensitive", BTWAF_ACTION_BLOCK, snap->sensitive_ban_sec, "uri", hit);
             return NGX_DECLINED;
         }
     }
@@ -780,7 +780,7 @@ btwaf_inspect_request(ngx_http_request_t *r, ngx_shm_zone_t *shm_zone,
         hit = btwaf_detect_traversal((const char *)raw_uri_norm);
         if (hit == NULL && body_s[0] != '\0') hit = btwaf_detect_traversal(body_s);
         if (hit != NULL) {
-            btwaf_record_hit(res, "PATH-TRAVERSAL", "traversal", BTWAF_ACTION_BLOCK, 0, "uri/args", hit);
+            btwaf_record_hit(res, "PATH-TRAVERSAL", "traversal", BTWAF_ACTION_BLOCK, snap->traversal_ban_sec, "uri/args", hit);
             return NGX_DECLINED;
         }
     }
@@ -790,21 +790,21 @@ btwaf_inspect_request(ngx_http_request_t *r, ngx_shm_zone_t *shm_zone,
         if (args_s[0] != '\0') {
             hit = btwaf_detect_sqli_semantic(args_s);
             if (hit != NULL) {
-                btwaf_record_hit(res, "SQLI-SEMANTIC", "sqli", BTWAF_ACTION_BLOCK, 0, "args", hit);
+                btwaf_record_hit(res, "SQLI-SEMANTIC", "sqli", BTWAF_ACTION_BLOCK, snap->sqli_ban_sec, "args", hit);
                 return NGX_DECLINED;
             }
         }
         if (cookie_s[0] != '\0') {
             hit = btwaf_detect_sqli_semantic(cookie_s);
             if (hit != NULL) {
-                btwaf_record_hit(res, "SQLI-SEMANTIC", "sqli", BTWAF_ACTION_BLOCK, 0, "cookie", hit);
+                btwaf_record_hit(res, "SQLI-SEMANTIC", "sqli", BTWAF_ACTION_BLOCK, snap->sqli_ban_sec, "cookie", hit);
                 return NGX_DECLINED;
             }
         }
         if (body_s[0] != '\0') {
             hit = btwaf_detect_sqli_semantic(body_s);
             if (hit != NULL) {
-                btwaf_record_hit(res, "SQLI-SEMANTIC", "sqli", BTWAF_ACTION_BLOCK, 0, "body", hit);
+                btwaf_record_hit(res, "SQLI-SEMANTIC", "sqli", BTWAF_ACTION_BLOCK, snap->sqli_ban_sec, "body", hit);
                 return NGX_DECLINED;
             }
         }
@@ -815,21 +815,21 @@ btwaf_inspect_request(ngx_http_request_t *r, ngx_shm_zone_t *shm_zone,
         if (args_s[0] != '\0') {
             hit = btwaf_detect_xss_semantic(args_s);
             if (hit != NULL) {
-                btwaf_record_hit(res, "XSS-SEMANTIC", "xss", BTWAF_ACTION_BLOCK, 0, "args", hit);
+                btwaf_record_hit(res, "XSS-SEMANTIC", "xss", BTWAF_ACTION_BLOCK, snap->xss_ban_sec, "args", hit);
                 return NGX_DECLINED;
             }
         }
         if (uri_s[0] != '\0') {
             hit = btwaf_detect_xss_semantic(uri_s);
             if (hit != NULL) {
-                btwaf_record_hit(res, "XSS-SEMANTIC", "xss", BTWAF_ACTION_BLOCK, 0, "uri", hit);
+                btwaf_record_hit(res, "XSS-SEMANTIC", "xss", BTWAF_ACTION_BLOCK, snap->xss_ban_sec, "uri", hit);
                 return NGX_DECLINED;
             }
         }
         if (body_s[0] != '\0') {
             hit = btwaf_detect_xss_semantic(body_s);
             if (hit != NULL) {
-                btwaf_record_hit(res, "XSS-SEMANTIC", "xss", BTWAF_ACTION_BLOCK, 0, "body", hit);
+                btwaf_record_hit(res, "XSS-SEMANTIC", "xss", BTWAF_ACTION_BLOCK, snap->xss_ban_sec, "body", hit);
                 return NGX_DECLINED;
             }
         }
@@ -840,7 +840,7 @@ btwaf_inspect_request(ngx_http_request_t *r, ngx_shm_zone_t *shm_zone,
         if (args_s[0] != '\0') {
             hit = btwaf_detect_rce(args_s);
             if (hit != NULL) {
-                btwaf_record_hit(res, "RCE-CMD", "rce", BTWAF_ACTION_BLOCK, 600, "args", hit);
+                btwaf_record_hit(res, "RCE-CMD", "rce", BTWAF_ACTION_BLOCK, snap->rce_ban_sec, "args", hit);
                 return NGX_DECLINED;
             }
         }
@@ -848,14 +848,14 @@ btwaf_inspect_request(ngx_http_request_t *r, ngx_shm_zone_t *shm_zone,
             /* Log4Shell / Shellshock via User-Agent */
             hit = btwaf_detect_rce(ua_s);
             if (hit != NULL) {
-                btwaf_record_hit(res, "RCE-CMD", "rce", BTWAF_ACTION_BLOCK, 600, "user-agent", hit);
+                btwaf_record_hit(res, "RCE-CMD", "rce", BTWAF_ACTION_BLOCK, snap->rce_ban_sec, "user-agent", hit);
                 return NGX_DECLINED;
             }
         }
         if (body_s[0] != '\0') {
             hit = btwaf_detect_rce(body_s);
             if (hit != NULL) {
-                btwaf_record_hit(res, "RCE-CMD", "rce", BTWAF_ACTION_BLOCK, 600, "body", hit);
+                btwaf_record_hit(res, "RCE-CMD", "rce", BTWAF_ACTION_BLOCK, snap->rce_ban_sec, "body", hit);
                 return NGX_DECLINED;
             }
         }
@@ -865,7 +865,7 @@ btwaf_inspect_request(ngx_http_request_t *r, ngx_shm_zone_t *shm_zone,
     if (snap->upload_enabled && body_s[0] != '\0' && !btwaf_is_rule_exempt(snap, uri_s, "UPLOAD-EXT")) {
         hit = btwaf_detect_malicious_upload(body_s);
         if (hit != NULL) {
-            btwaf_record_hit(res, "UPLOAD-EXT", "upload", BTWAF_ACTION_BLOCK, 0, "multipart-body", hit);
+            btwaf_record_hit(res, "UPLOAD-EXT", "upload", BTWAF_ACTION_BLOCK, snap->upload_ban_sec, "multipart-body", hit);
             return NGX_DECLINED;
         }
     }

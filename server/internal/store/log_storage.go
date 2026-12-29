@@ -235,9 +235,6 @@ func (p *LogPipeline) recordMinuteMetric(ev model.AttackLogEvent) {
 	} else {
 		p.curMin.MonitoredReqs += ev.HitCount
 	}
-	if p.curMin.TotalReqs < p.curMin.BlockedReqs+p.curMin.MonitoredReqs {
-		p.curMin.TotalReqs = p.curMin.BlockedReqs + p.curMin.MonitoredReqs
-	}
 
 	switch ev.AttackType {
 	case "sqli":
@@ -272,7 +269,7 @@ func (p *LogPipeline) flushMinuteLocked() {
 INSERT INTO metrics_1min(minute_ts, total_reqs, blocked_reqs, monitored_reqs, sqli_count, xss_count, rce_count, cc_count, other_count)
 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(minute_ts) DO UPDATE SET
-	total_reqs = MAX(metrics_1min.total_reqs, excluded.total_reqs),
+	total_reqs = metrics_1min.total_reqs + excluded.total_reqs,
 	blocked_reqs = metrics_1min.blocked_reqs + excluded.blocked_reqs,
 	monitored_reqs = metrics_1min.monitored_reqs + excluded.monitored_reqs,
 	sqli_count = metrics_1min.sqli_count + excluded.sqli_count,
@@ -461,9 +458,14 @@ func (p *LogPipeline) GetDashboardMetrics(hours int) (
 		SELECT COALESCE(SUM(total_reqs),0), COALESCE(SUM(blocked_reqs),0), COALESCE(SUM(monitored_reqs),0)
 		FROM metrics_1min WHERE minute_ts >= ?`, dayStart).Scan(&todayReq, &todayBlk, &todayMon)
 
-	todayReq += activeMin.TotalReqs
-	todayBlk += activeMin.BlockedReqs
-	todayMon += activeMin.MonitoredReqs
+	if activeMin.MinuteTS >= dayStart {
+		todayReq += activeMin.TotalReqs
+		todayBlk += activeMin.BlockedReqs
+		todayMon += activeMin.MonitoredReqs
+	}
+	if todayReq < todayBlk+todayMon {
+		todayReq = todayBlk + todayMon
+	}
 
 	// Build dense minute series for the last N hours (cap to 120 points by 1m or bucketed)
 	stepSec := int64(60)
@@ -521,7 +523,11 @@ func (p *LogPipeline) GetDashboardMetrics(hours int) (
 	series = make([]model.MinuteMetric, 0, 72)
 	for ts := (seriesStart / stepSec) * stepSec; ts <= nowBucket; ts += stepSec {
 		if m, ok := bucketMap[ts]; ok {
-			series = append(series, *m)
+			pt := *m
+			if pt.TotalReqs < pt.BlockedReqs+pt.MonitoredReqs {
+				pt.TotalReqs = pt.BlockedReqs + pt.MonitoredReqs
+			}
+			series = append(series, pt)
 		} else {
 			series = append(series, model.MinuteMetric{MinuteTS: ts})
 		}

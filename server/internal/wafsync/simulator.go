@@ -365,6 +365,8 @@ func SimulateWithBans(snap model.NginxSyncPayload, req SimulateRequest, dynamicB
 	if snap.ScannerEnabled && uaNorm != "" && !isExempt(snap.Exemptions, uriNorm, "SCANNER-UA") {
 		for _, p := range []string{"sqlmap", "nikto", "acunetix", "nessus", "nuclei", "awvs", "dirbuster", "gobuster", "masscan", "zgrab", "xray", "w3af"} {
 			if idx := strings.Index(uaNorm, p); idx >= 0 {
+				res.AutoBannedSec = snap.ScannerBanSec
+				res.PermanentBanned = snap.ScannerPermanentBan
 				return makeHit("SCANNER-UA", "scanner", "block", "user-agent", uaNorm[idx:])
 			}
 		}
@@ -373,6 +375,8 @@ func SimulateWithBans(snap model.NginxSyncPayload, req SimulateRequest, dynamicB
 	if snap.SensitiveEnabled && !isExempt(snap.Exemptions, uriNorm, "SENSITIVE-FILE") {
 		for _, p := range []string{"/.git/", "/.git/config", "/.env", "/.svn/", "/.ds_store", "/wp-config.php.bak", "/actuator/env", "/actuator/heapdump", "/phpinfo.php", ".sql.gz", "/server-status"} {
 			if idx := strings.Index(uriNorm, p); idx >= 0 {
+				res.AutoBannedSec = snap.SensitiveBanSec
+				res.PermanentBanned = snap.SensitivePermanentBan
 				return makeHit("SENSITIVE-FILE", "sensitive", "block", "uri", uriNorm[idx:])
 			}
 		}
@@ -381,9 +385,13 @@ func SimulateWithBans(snap model.NginxSyncPayload, req SimulateRequest, dynamicB
 	if snap.TraversalEnabled && !isExempt(snap.Exemptions, uriNorm, "PATH-TRAVERSAL") {
 		for _, p := range []string{"../", `..\`, "/etc/passwd", "/etc/shadow", "/proc/self/environ", "win.ini", "boot.ini"} {
 			if idx := strings.Index(rawURINorm, p); idx >= 0 {
+				res.AutoBannedSec = snap.TraversalBanSec
+				res.PermanentBanned = snap.TraversalPermanentBan
 				return makeHit("PATH-TRAVERSAL", "traversal", "block", "uri/args", rawURINorm[idx:])
 			}
 			if idx := strings.Index(bodyNorm, p); idx >= 0 {
+				res.AutoBannedSec = snap.TraversalBanSec
+				res.PermanentBanned = snap.TraversalPermanentBan
 				return makeHit("PATH-TRAVERSAL", "traversal", "block", "body", bodyNorm[idx:])
 			}
 		}
@@ -392,6 +400,8 @@ func SimulateWithBans(snap model.NginxSyncPayload, req SimulateRequest, dynamicB
 	if snap.SQLiEnabled && !isExempt(snap.Exemptions, uriNorm, "SQLI-SEMANTIC") {
 		for _, pair := range [][2]string{{"args", argsNorm}, {"cookie", cookieNorm}, {"body", bodyNorm}} {
 			if hit := detectSQLi(pair[1]); hit != "" {
+				res.AutoBannedSec = snap.SQLiBanSec
+				res.PermanentBanned = snap.SQLiPermanentBan
 				return makeHit("SQLI-SEMANTIC", "sqli", "block", pair[0], hit)
 			}
 		}
@@ -400,6 +410,8 @@ func SimulateWithBans(snap model.NginxSyncPayload, req SimulateRequest, dynamicB
 	if snap.XSSEnabled && !isExempt(snap.Exemptions, uriNorm, "XSS-SEMANTIC") {
 		for _, pair := range [][2]string{{"args", argsNorm}, {"uri", uriNorm}, {"body", bodyNorm}} {
 			if hit := detectXSS(pair[1]); hit != "" {
+				res.AutoBannedSec = snap.XSSBanSec
+				res.PermanentBanned = snap.XSSPermanentBan
 				return makeHit("XSS-SEMANTIC", "xss", "block", pair[0], hit)
 			}
 		}
@@ -408,6 +420,8 @@ func SimulateWithBans(snap model.NginxSyncPayload, req SimulateRequest, dynamicB
 	if snap.RCEEnabled && !isExempt(snap.Exemptions, uriNorm, "RCE-CMD") {
 		for _, pair := range [][2]string{{"args", argsNorm}, {"user-agent", uaNorm}, {"body", bodyNorm}} {
 			if hit := detectRCE(pair[1]); hit != "" {
+				res.AutoBannedSec = snap.RCEBanSec
+				res.PermanentBanned = snap.RCEPermanentBan
 				return makeHit("RCE-CMD", "rce", "block", pair[0], hit)
 			}
 		}
@@ -417,11 +431,15 @@ func SimulateWithBans(snap model.NginxSyncPayload, req SimulateRequest, dynamicB
 		if strings.Contains(bodyNorm, "filename=") {
 			for _, ext := range []string{`.php"`, `.php5"`, `.phtml"`, `.phar"`, `.jsp"`, `.jspx"`, `.asp"`, `.aspx"`, `.war"`, `.sh"`} {
 				if idx := strings.Index(bodyNorm, ext); idx >= 0 {
+					res.AutoBannedSec = snap.UploadBanSec
+					res.PermanentBanned = snap.UploadPermanentBan
 					return makeHit("UPLOAD-EXT", "upload", "block", "multipart-body", bodyNorm[idx:])
 				}
 			}
 		}
 		if idx := strings.Index(bodyNorm, "<?php"); idx >= 0 {
+			res.AutoBannedSec = snap.UploadBanSec
+			res.PermanentBanned = snap.UploadPermanentBan
 			return makeHit("UPLOAD-EXT", "upload", "block", "multipart-body", bodyNorm[idx:])
 		}
 	}

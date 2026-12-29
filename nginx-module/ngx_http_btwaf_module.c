@@ -832,6 +832,11 @@ ngx_http_btwaf_log_phase_handler(ngx_http_request_t *r)
 
     ngx_http_btwaf_ctx_t *ctx = ngx_http_get_module_ctx(r, ngx_http_btwaf_module);
     uint32_t cip = (ctx != NULL) ? ctx->client_ip : 0;
+    if (cip == 0 && r->connection != NULL && r->connection->sockaddr != NULL &&
+        r->connection->sockaddr->sa_family == AF_INET) {
+        struct sockaddr_in *sin = (struct sockaddr_in *)r->connection->sockaddr;
+        cip = ntohl(sin->sin_addr.s_addr);
+    }
     ngx_flag_t blocked = (ctx != NULL && ctx->was_blocked) ? 1 : 0;
 
     const u_char *hdata = NULL;

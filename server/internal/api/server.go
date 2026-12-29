@@ -319,10 +319,33 @@ func (s *Server) handleDashboardOverview(w http.ResponseWriter, r *http.Request)
 		hours = 6
 	}
 
-	todayReq, todayBlk, todayMon, curQPS, series, breakdown, topIPs, topHosts := s.logs.GetDashboardMetrics(hours)
+	if s.pusher != nil {
+		s.pusher.RefreshStatsIfStale(500 * time.Millisecond)
+	}
+
+	logTodayReq, todayBlk, todayMon, attackQPS, series, breakdown, topIPs, topHosts := s.logs.GetDashboardMetrics(hours)
 	modStats := s.pusher.GetLiveStats()
-	if modStats.Connected && modStats.TotalRequests > todayReq {
-		todayReq = modStats.TotalRequests
+
+	todayReq := logTodayReq
+	if s.traffic != nil {
+		if todaySum, err := s.traffic.TodaySummary(); err == nil {
+			if todaySum.TotalReqs > 0 || logTodayReq == 0 {
+				todayReq = todaySum.TotalReqs
+			}
+			if todaySum.BlockedReqs > todayBlk {
+				todayBlk = todaySum.BlockedReqs
+			}
+			if todaySum.MonitoredReqs > todayMon {
+				todayMon = todaySum.MonitoredReqs
+			}
+		}
+	}
+
+	curQPS := attackQPS
+	if s.pusher != nil {
+		if liveQPS := s.pusher.GetCurrentQPS(); liveQPS > curQPS {
+			curQPS = liveQPS
+		}
 	}
 
 	sites, _ := s.meta.ListManagedSites()
@@ -497,6 +520,9 @@ func (s *Server) handleTrafficStats(w http.ResponseWriter, r *http.Request) {
 	if s.traffic == nil {
 		writeErr(w, http.StatusInternalServerError, "traffic statistics store not initialized")
 		return
+	}
+	if s.pusher != nil {
+		s.pusher.RefreshStatsIfStale(500 * time.Millisecond)
 	}
 	q := r.URL.Query()
 	report, err := s.traffic.QueryReport(model.TrafficStatsQuery{

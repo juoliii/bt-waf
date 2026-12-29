@@ -8,22 +8,37 @@ import (
 
 // WafGlobalPolicy defines the global WAF configuration synced into Nginx shared memory.
 type WafGlobalPolicy struct {
-	Version          int64    `json:"version"`
-	GlobalMode       string   `json:"global_mode"` // "block" | "monitor" | "off"
-	CCEnabled        bool     `json:"cc_enabled"`
-	CCWindowSec      int      `json:"cc_window_sec"`
-	CCThreshold      int      `json:"cc_threshold"`
-	CCBanSec         int      `json:"cc_ban_sec"`
-	SQLiEnabled      bool     `json:"sqli_enabled"`
-	XSSEnabled       bool     `json:"xss_enabled"`
-	RCEEnabled       bool     `json:"rce_enabled"`
-	TraversalEnabled bool     `json:"traversal_enabled"`
-	SensitiveEnabled bool     `json:"sensitive_enabled"`
-	ScannerEnabled   bool     `json:"scanner_enabled"`
-	UploadEnabled    bool     `json:"upload_enabled"`
-	BlockHTML        string   `json:"block_html"`
-	TrustedProxies   []string `json:"trusted_proxies"`
-	URIWhitelist     []string `json:"uri_whitelist"`
+	Version               int64    `json:"version"`
+	GlobalMode            string   `json:"global_mode"` // "block" | "monitor" | "off"
+	CCEnabled             bool     `json:"cc_enabled"`
+	CCWindowSec           int      `json:"cc_window_sec"`
+	CCThreshold           int      `json:"cc_threshold"`
+	CCBanSec              int      `json:"cc_ban_sec"`
+	CCPermanentBan        bool     `json:"cc_permanent_ban"`
+	SQLiEnabled           bool     `json:"sqli_enabled"`
+	SQLiBanSec            int      `json:"sqli_ban_sec"`
+	SQLiPermanentBan      bool     `json:"sqli_permanent_ban"`
+	XSSEnabled            bool     `json:"xss_enabled"`
+	XSSBanSec             int      `json:"xss_ban_sec"`
+	XSSPermanentBan       bool     `json:"xss_permanent_ban"`
+	RCEEnabled            bool     `json:"rce_enabled"`
+	RCEBanSec             int      `json:"rce_ban_sec"`
+	RCEPermanentBan       bool     `json:"rce_permanent_ban"`
+	TraversalEnabled      bool     `json:"traversal_enabled"`
+	TraversalBanSec       int      `json:"traversal_ban_sec"`
+	TraversalPermanentBan bool     `json:"traversal_permanent_ban"`
+	SensitiveEnabled      bool     `json:"sensitive_enabled"`
+	SensitiveBanSec       int      `json:"sensitive_ban_sec"`
+	SensitivePermanentBan bool     `json:"sensitive_permanent_ban"`
+	ScannerEnabled        bool     `json:"scanner_enabled"`
+	ScannerBanSec         int      `json:"scanner_ban_sec"`
+	ScannerPermanentBan   bool     `json:"scanner_permanent_ban"`
+	UploadEnabled         bool     `json:"upload_enabled"`
+	UploadBanSec          int      `json:"upload_ban_sec"`
+	UploadPermanentBan    bool     `json:"upload_permanent_ban"`
+	BlockHTML             string   `json:"block_html"`
+	TrustedProxies        []string `json:"trusted_proxies"`
+	URIWhitelist          []string `json:"uri_whitelist"`
 }
 
 // IPRule represents a manual IP/CIDR whitelist or blacklist entry.
@@ -413,27 +428,42 @@ type SiteWafOverride struct {
 
 // NginxSyncPayload is the exact JSON payload pushed to ngx_http_btwaf_module /__btwaf_admin/sync.
 type NginxSyncPayload struct {
-	Version          int64             `json:"version"`
-	GlobalMode       string            `json:"global_mode"`
-	CCEnabled        bool              `json:"cc_enabled"`
-	CCWindowSec      int               `json:"cc_window_sec"`
-	CCThreshold      int               `json:"cc_threshold"`
-	CCBanSec         int               `json:"cc_ban_sec"`
-	SQLiEnabled      bool              `json:"sqli_enabled"`
-	XSSEnabled       bool              `json:"xss_enabled"`
-	RCEEnabled       bool              `json:"rce_enabled"`
-	TraversalEnabled bool              `json:"traversal_enabled"`
-	SensitiveEnabled bool              `json:"sensitive_enabled"`
-	ScannerEnabled   bool              `json:"scanner_enabled"`
-	UploadEnabled    bool              `json:"upload_enabled"`
-	BlockHTML        string            `json:"block_html"`
-	TrustedProxies   []string          `json:"trusted_proxies"`
-	IPWhitelist      []string          `json:"ip_whitelist"`
-	IPBlacklist      []string          `json:"ip_blacklist"`
-	URIWhitelist     []string          `json:"uri_whitelist"`
-	Exemptions       []ExemptionWire   `json:"exemptions"`
-	SiteModes        []SiteWafOverride `json:"site_modes"`
-	CustomRules      []CustomRule      `json:"custom_rules"`
+	Version               int64             `json:"version"`
+	GlobalMode            string            `json:"global_mode"`
+	CCEnabled             bool              `json:"cc_enabled"`
+	CCWindowSec           int               `json:"cc_window_sec"`
+	CCThreshold           int               `json:"cc_threshold"`
+	CCBanSec              int               `json:"cc_ban_sec"`
+	CCPermanentBan        bool              `json:"cc_permanent_ban"`
+	SQLiEnabled           bool              `json:"sqli_enabled"`
+	SQLiBanSec            int               `json:"sqli_ban_sec"`
+	SQLiPermanentBan      bool              `json:"sqli_permanent_ban"`
+	XSSEnabled            bool              `json:"xss_enabled"`
+	XSSBanSec             int               `json:"xss_ban_sec"`
+	XSSPermanentBan       bool              `json:"xss_permanent_ban"`
+	RCEEnabled            bool              `json:"rce_enabled"`
+	RCEBanSec             int               `json:"rce_ban_sec"`
+	RCEPermanentBan       bool              `json:"rce_permanent_ban"`
+	TraversalEnabled      bool              `json:"traversal_enabled"`
+	TraversalBanSec       int               `json:"traversal_ban_sec"`
+	TraversalPermanentBan bool              `json:"traversal_permanent_ban"`
+	SensitiveEnabled      bool              `json:"sensitive_enabled"`
+	SensitiveBanSec       int               `json:"sensitive_ban_sec"`
+	SensitivePermanentBan bool              `json:"sensitive_permanent_ban"`
+	ScannerEnabled        bool              `json:"scanner_enabled"`
+	ScannerBanSec         int               `json:"scanner_ban_sec"`
+	ScannerPermanentBan   bool              `json:"scanner_permanent_ban"`
+	UploadEnabled         bool              `json:"upload_enabled"`
+	UploadBanSec          int               `json:"upload_ban_sec"`
+	UploadPermanentBan    bool              `json:"upload_permanent_ban"`
+	BlockHTML             string            `json:"block_html"`
+	TrustedProxies        []string          `json:"trusted_proxies"`
+	IPWhitelist           []string          `json:"ip_whitelist"`
+	IPBlacklist           []string          `json:"ip_blacklist"`
+	URIWhitelist          []string          `json:"uri_whitelist"`
+	Exemptions            []ExemptionWire   `json:"exemptions"`
+	SiteModes             []SiteWafOverride `json:"site_modes"`
+	CustomRules           []CustomRule      `json:"custom_rules"`
 }
 
 type ExemptionWire struct {

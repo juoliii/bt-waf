@@ -33,6 +33,7 @@ server/data/
 *.sqlite3
 config.yaml
 config.local.yaml
+traffic_checkpoint.json*
 *.test
 *.out
 coverage.txt

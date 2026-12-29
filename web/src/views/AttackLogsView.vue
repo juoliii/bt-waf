@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue'
-import type { AttackLogEvent } from '@/types'
+import type { AttackLogEvent, IPRule, DynamicBanEntry } from '@/types'
 import { api, fmtTime, fmtNum, getAttackMeta } from '@/api/client'
 import { toast } from '@/composables/useToast'
 
@@ -18,6 +18,30 @@ const logs = ref<AttackLogEvent[]>([])
 const total = ref(0)
 const driver = ref('sqlite_sharded')
 const selectedEvent = ref<AttackLogEvent | null>(null)
+
+// Live banned IPs state for instant status badges & unban support right in the logs table
+const blackIPMap = ref<Record<string, IPRule>>({})
+const dynBanMap = ref<Record<string, DynamicBanEntry>>({})
+
+// Ban Choice Modal state (Temporary vs Permanent Blacklist)
+const banModalOpen = ref(false)
+const banSubmitting = ref(false)
+const banForm = reactive({
+  ip: '',
+  rule_id: '',
+  mode: 'temp' as 'temp' | 'permanent',
+  ttl_sec: 3600,
+  remark: '',
+})
+
+const ttlPresets = [
+  { label: '10 分钟', sec: 600 },
+  { label: '30 分钟', sec: 1800 },
+  { label: '1 小时', sec: 3600 },
+  { label: '6 小时', sec: 21600 },
+  { label: '24 小时', sec: 86400 },
+  { label: '7 天', sec: 604800 },
+]
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / filter.page_size)))
 
@@ -54,6 +78,33 @@ const rawRequestSegments = computed(() => {
   return segs
 })
 
+async function refreshBanState() {
+  try {
+    const [ipr, db] = await Promise.all([
+      api<IPRule[]>('/api/v1/waf/ip-rules?type=black'),
+      api<DynamicBanEntry[]>('/api/v1/waf/dynamic-bans'),
+    ])
+    const bMap: Record<string, IPRule> = {}
+    for (const r of ipr || []) {
+      const clean = r.cidr.replace(/\/32$/, '')
+      bMap[clean] = r
+      bMap[r.cidr] = r
+    }
+    blackIPMap.value = bMap
+
+    const dMap: Record<string, DynamicBanEntry> = {}
+    const nowSec = Math.floor(Date.now() / 1000)
+    for (const b of db || []) {
+      if (b.expire_at > nowSec) {
+        dMap[b.ip] = b
+      }
+    }
+    dynBanMap.value = dMap
+  } catch {
+    // non-fatal
+  }
+}
+
 async function fetchLogs() {
   try {
     const qs = new URLSearchParams({
@@ -66,9 +117,10 @@ async function fetchLogs() {
     if (filter.host.trim()) qs.set('host', filter.host.trim())
     if (filter.keyword.trim()) qs.set('keyword', filter.keyword.trim())
 
-    const res = await api<{ items: AttackLogEvent[]; total: number; driver: string }>(
-      `/api/v1/logs?${qs.toString()}`
-    )
+    const [res] = await Promise.all([
+      api<{ items: AttackLogEvent[]; total: number; driver: string }>(`/api/v1/logs?${qs.toString()}`),
+      refreshBanState(),
+    ])
     logs.value = res.items || []
     total.value = res.total || 0
     driver.value = res.driver || 'sqlite_sharded'
@@ -101,7 +153,7 @@ function changePage(delta: number) {
 }
 
 async function allowFalsePositive(ev: AttackLogEvent) {
-  const pathOnly = cleanSelectedPath.value
+  const pathOnly = (ev.uri || '/').split('?')[0] || '/'
   try {
     await api('/api/v1/waf/exemptions', {
       method: 'POST',
@@ -118,13 +170,62 @@ async function allowFalsePositive(ev: AttackLogEvent) {
   }
 }
 
-async function banAttackerIP(ev: AttackLogEvent) {
+function openBanModal(ev: AttackLogEvent, defaultMode: 'temp' | 'permanent' = 'temp') {
+  banForm.ip = ev.client_ip
+  banForm.rule_id = ev.rule_id
+  banForm.mode = defaultMode
+  banForm.ttl_sec = 3600
+  banForm.remark = `审计日志手动拉黑 (规则: ${ev.rule_id}, 域名: ${ev.host})`
+  banModalOpen.value = true
+}
+
+async function submitBanAction() {
+  if (!banForm.ip) return
+  banSubmitting.value = true
   try {
-    await api('/api/v1/waf/dynamic-bans', {
-      method: 'POST',
-      body: { ip: ev.client_ip, ttl_sec: 3600, reason: ev.rule_id },
-    })
-    toast(`攻击源 IP ${ev.client_ip} 已加入共享内存动态封禁池 (1 小时)`)
+    if (banForm.mode === 'permanent') {
+      await api('/api/v1/waf/ip-rules', {
+        method: 'POST',
+        body: {
+          cidr: banForm.ip,
+          list_type: 'black',
+          remark: banForm.remark.trim() || `永久拉黑 (${banForm.rule_id})`,
+        },
+      })
+      toast(`已将攻击源 IP ${banForm.ip} 永久加入黑名单并热同步至 Nginx！`)
+    } else {
+      const ttl = Math.max(10, Number(banForm.ttl_sec) || 3600)
+      await api('/api/v1/waf/dynamic-bans', {
+        method: 'POST',
+        body: {
+          ip: banForm.ip,
+          ttl_sec: ttl,
+          reason: banForm.rule_id || 'LOG-BAN',
+        },
+      })
+      toast(`已将攻击源 IP ${banForm.ip} 临时拉黑 ${ttl} 秒（到期自动解封）`)
+    }
+    banModalOpen.value = false
+    await refreshBanState()
+  } catch (err: any) {
+    toast(err.message, 'error')
+  } finally {
+    banSubmitting.value = false
+  }
+}
+
+async function quickUnbanIP(ip: string) {
+  try {
+    const tasks: Promise<any>[] = []
+    if (blackIPMap.value[ip]?.id) {
+      tasks.push(api(`/api/v1/waf/ip-rules/${blackIPMap.value[ip].id}`, { method: 'DELETE' }))
+    }
+    if (dynBanMap.value[ip]) {
+      tasks.push(api('/api/v1/waf/dynamic-bans/unban', { method: 'POST', body: { ip } }))
+    }
+    await Promise.all(tasks)
+    toast(`已解除对 IP ${ip} 的拉黑限制并热同步`)
+    await refreshBanState()
   } catch (err: any) {
     toast(err.message, 'error')
   }
@@ -149,6 +250,7 @@ onMounted(fetchLogs)
             <option value="scanner">恶意扫描器</option>
             <option value="upload">恶意上传</option>
             <option value="cc">CC 频率攻击</option>
+            <option value="blacklist">黑名单阻断</option>
             <option value="custom">自定义规则</option>
           </select>
         </div>
@@ -203,11 +305,11 @@ onMounted(fetchLogs)
               <th>发生时间</th>
               <th>攻击类型 / 折叠</th>
               <th>处置</th>
-              <th>攻击源 IP</th>
+              <th>攻击源 IP / 当前封禁状态</th>
               <th>受访域名</th>
               <th>请求 URI</th>
               <th>命中规则</th>
-              <th>审计操作</th>
+              <th>审计操作（临时 / 永久拉黑 · 详情）</th>
             </tr>
           </thead>
           <tbody>
@@ -233,11 +335,29 @@ onMounted(fetchLogs)
                 <span v-if="ev.action === 'block'" class="badge badge-danger">403 阻断</span>
                 <span v-else class="badge badge-warning">观察放行</span>
               </td>
-              <td class="mono">{{ ev.client_ip }}</td>
+              <td class="mono" style="white-space: nowrap">
+                <span>{{ ev.client_ip }}</span>
+                <span
+                  v-if="blackIPMap[ev.client_ip]"
+                  class="badge badge-danger"
+                  style="margin-left: 6px"
+                  title="已在持久化 IP 黑名单中"
+                >
+                  已永久拉黑
+                </span>
+                <span
+                  v-else-if="dynBanMap[ev.client_ip]"
+                  class="badge badge-warning"
+                  style="margin-left: 6px"
+                  title="正在共享内存动态封禁池中"
+                >
+                  临时封禁中
+                </span>
+              </td>
               <td class="mono">{{ ev.host }}</td>
               <td
                 class="mono"
-                style="max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap"
+                style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap"
                 :title="ev.uri"
               >
                 <span style="color: #60a5fa">{{ ev.method }}</span> {{ ev.uri }}
@@ -245,12 +365,114 @@ onMounted(fetchLogs)
               <td class="mono">
                 <span class="badge badge-muted">{{ ev.rule_id }}</span>
               </td>
-              <td>
-                <button class="btn btn-sm btn-primary" @click="selectedEvent = ev">报文详情 / 加白</button>
+              <td style="white-space: nowrap">
+                <div style="display: flex; gap: 6px; align-items: center">
+                  <button
+                    class="btn btn-sm"
+                    style="border-color: rgba(245, 158, 11, 0.45); color: #fbbf24"
+                    title="临时动态封禁该 IP（支持自选时长，到期自动解封）"
+                    @click="openBanModal(ev, 'temp')"
+                  >
+                    临时拉黑
+                  </button>
+                  <button
+                    class="btn btn-sm btn-danger"
+                    title="永久加入 IP 黑名单库"
+                    @click="openBanModal(ev, 'permanent')"
+                  >
+                    永久拉黑
+                  </button>
+                  <button
+                    v-if="blackIPMap[ev.client_ip] || dynBanMap[ev.client_ip]"
+                    class="btn btn-sm btn-success"
+                    title="解除该 IP 的黑名单或动态封禁"
+                    @click="quickUnbanIP(ev.client_ip)"
+                  >
+                    解封
+                  </button>
+                  <button class="btn btn-sm btn-primary" @click="selectedEvent = ev">报文详情 / 加白</button>
+                </div>
               </td>
             </tr>
           </tbody>
         </table>
+      </div>
+    </div>
+
+    <!-- Temporary / Permanent IP Ban Choice Modal -->
+    <div v-if="banModalOpen" class="modal-backdrop" @click.self="banModalOpen = false">
+      <div class="modal-panel" style="max-width: 500px">
+        <div class="modal-header">
+          <span>🚫 拉黑攻击源 IP — {{ banForm.ip }}</span>
+          <button class="btn btn-sm" @click="banModalOpen = false">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label">选择拉黑方式</label>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px">
+              <div
+                class="mode-card"
+                :class="{ 'selected-monitor': banForm.mode === 'temp' }"
+                style="padding: 12px"
+                @click="banForm.mode = 'temp'"
+              >
+                <div style="font-weight: 700; color: #fbbf24; margin-bottom: 3px">⏱️ 临时动态拉黑</div>
+                <div style="font-size: 11.5px; color: var(--text-muted)">
+                  写入 Nginx 共享内存动态封禁池，到期自动解封
+                </div>
+              </div>
+              <div
+                class="mode-card"
+                :class="{ 'selected-off': banForm.mode === 'permanent' }"
+                style="padding: 12px"
+                @click="banForm.mode = 'permanent'"
+              >
+                <div style="font-weight: 700; color: #f87171; margin-bottom: 3px">🚫 永久加入黑名单</div>
+                <div style="font-size: 11.5px; color: var(--text-muted)">
+                  持久化保存至 IP 黑名单数据库，重启不失效
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <template v-if="banForm.mode === 'temp'">
+            <div class="form-group">
+              <label class="form-label">快捷选择封禁时长</label>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px">
+                <button
+                  v-for="p in ttlPresets"
+                  :key="p.sec"
+                  type="button"
+                  class="btn btn-sm"
+                  :class="{ 'btn-primary': banForm.ttl_sec === p.sec }"
+                  @click="banForm.ttl_sec = p.sec"
+                >
+                  {{ p.label }}
+                </button>
+              </div>
+              <label class="form-label">自定义封禁时长 (秒)</label>
+              <input v-model.number="banForm.ttl_sec" class="input mono" type="number" min="10" />
+            </div>
+          </template>
+
+          <template v-else>
+            <div class="form-group">
+              <label class="form-label">黑名单备注说明</label>
+              <input v-model="banForm.remark" class="input" placeholder="记录拉黑原因便于后续审计" />
+            </div>
+          </template>
+        </div>
+        <div class="modal-footer">
+          <button class="btn" @click="banModalOpen = false">取消</button>
+          <button
+            class="btn"
+            :class="banForm.mode === 'permanent' ? 'btn-danger' : 'btn-primary'"
+            :disabled="banSubmitting"
+            @click="submitBanAction"
+          >
+            {{ banSubmitting ? '执行中...' : banForm.mode === 'permanent' ? '确认永久拉黑' : `确认临时拉黑 (${banForm.ttl_sec}秒)` }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -271,8 +493,15 @@ onMounted(fetchLogs)
             <button class="btn btn-success" @click="allowFalsePositive(selectedEvent)">
               ✅ 误报一键加白 ({{ cleanSelectedPath }} + {{ selectedEvent.rule_id }})
             </button>
-            <button class="btn btn-danger" @click="banAttackerIP(selectedEvent)">
-              🚫 封禁该攻击源 IP ({{ selectedEvent.client_ip }})
+            <button
+              class="btn"
+              style="border-color: rgba(245, 158, 11, 0.45); color: #fbbf24"
+              @click="openBanModal(selectedEvent, 'temp')"
+            >
+              ⏱️ 临时拉黑该 IP ({{ selectedEvent.client_ip }})
+            </button>
+            <button class="btn btn-danger" @click="openBanModal(selectedEvent, 'permanent')">
+              🚫 永久拉黑该 IP ({{ selectedEvent.client_ip }})
             </button>
           </div>
 

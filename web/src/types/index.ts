@@ -121,13 +121,28 @@ export interface WafGlobalPolicy {
   cc_window_sec: number
   cc_threshold: number
   cc_ban_sec: number
+  cc_permanent_ban: boolean
   sqli_enabled: boolean
+  sqli_ban_sec: number
+  sqli_permanent_ban: boolean
   xss_enabled: boolean
+  xss_ban_sec: number
+  xss_permanent_ban: boolean
   rce_enabled: boolean
+  rce_ban_sec: number
+  rce_permanent_ban: boolean
   traversal_enabled: boolean
+  traversal_ban_sec: number
+  traversal_permanent_ban: boolean
   sensitive_enabled: boolean
+  sensitive_ban_sec: number
+  sensitive_permanent_ban: boolean
   scanner_enabled: boolean
+  scanner_ban_sec: number
+  scanner_permanent_ban: boolean
   upload_enabled: boolean
+  upload_ban_sec: number
+  upload_permanent_ban: boolean
   block_html: string
   trusted_proxies: string[]
   uri_whitelist: string[]

@@ -425,6 +425,53 @@ func TestEndToEndControlPlane(t *testing.T) {
 		t.Fatalf("expected recorded traffic total_reqs=120, got %v", todaySummary["total_reqs"])
 	}
 
+	// Verify Dashboard today_requests matches Traffic Stats today summary.total_reqs identically (120 == 120)
+	code, dashSyncResp, _ := doJSON(t, ts, tok, http.MethodGet, "/api/v1/dashboard/overview?hours=6", nil)
+	if code != http.StatusOK || int(dashSyncResp["today_requests"].(float64)) != 120 {
+		t.Fatalf("expected dashboard today_requests=120 to match traffic report, got %v", dashSyncResp["today_requests"])
+	}
+
+	// Verify Nginx /stats multi-day cumulative counters & RulePusher restart checkpointing never double-count or diverge
+	curSiteTotal := int64(5000) // e.g., Nginx running since yesterday with 5000 lifetime requests
+	ngxStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(model.ModuleLiveStats{
+			RuleVersion:   2,
+			TotalRequests: 88888, // multi-day lifetime counter
+			SiteTraffic: []model.SiteTrafficRaw{
+				{Host: "gateway.example.com", TotalReqs: curSiteTotal, BlockedReqs: 10, Status2xx: curSiteTotal - 10, Status4xx: 10},
+			},
+		})
+	}))
+	defer ngxStub.Close()
+
+	_ = cfg.Update(func(c *config.AppConfig) {
+		c.Nginx.AdminAPIURL = ngxStub.URL
+	})
+	// First poll on upgrade with existing DB rows establishes baseline (delta = 0, keeps 120)
+	if err := pusher.RefreshStats(); err != nil {
+		t.Fatalf("RefreshStats baseline poll failed: %v", err)
+	}
+	// Simulate 35 new real requests arriving in Nginx
+	curSiteTotal += 35
+	if err := pusher.RefreshStats(); err != nil {
+		t.Fatalf("RefreshStats delta poll failed: %v", err)
+	}
+	// Simulate bt-waf-server restart reloading traffic_checkpoint.json with 5 more requests during restart
+	curSiteTotal += 5
+	restartedPusher := wafsync.NewRulePusher(cfg, meta, logs, traffic)
+	if err := restartedPusher.RefreshStats(); err != nil {
+		t.Fatalf("Restarted RefreshStats poll failed: %v", err)
+	}
+
+	// Expected today total: 120 + 35 + 5 = 160 on BOTH Traffic Stats AND Dashboard!
+	_, todayAfter, _ := doJSON(t, ts, tok, http.MethodGet, "/api/v1/stats/traffic?period=today", nil)
+	_, dashAfter, _ := doJSON(t, ts, tok, http.MethodGet, "/api/v1/dashboard/overview?hours=6", nil)
+	repTot := int(todayAfter["summary"].(map[string]any)["total_reqs"].(float64))
+	dashTot := int(dashAfter["today_requests"].(float64))
+	if repTot != 160 || dashTot != 160 {
+		t.Fatalf("expected unified today_requests=160 across both pages, got report=%d dashboard=%d", repTot, dashTot)
+	}
+
 	code, weekRep, _ := doJSON(t, ts, tok, http.MethodGet, "/api/v1/stats/traffic?period=7d", nil)
 	if code != http.StatusOK || weekRep["granularity"] != "day" || len(weekRep["daily_rows"].([]any)) != 7 {
 		t.Fatalf("unexpected 7d report: %v", weekRep)
@@ -525,5 +572,43 @@ func TestEndToEndControlPlane(t *testing.T) {
 	})
 	if !afterBanRes.Matched || afterBanRes.RuleID != "IP-BLACKLIST" {
 		t.Fatalf("expected auto-blacklisted IP 198.51.100.99 to hit IP-BLACKLIST, got: %+v", afterBanRes)
+	}
+
+	// 10. Test Built-in Web Vulnerability Engine Permanent vs Temporary IP Ban Policies
+	curPol, _ := meta.GetGlobalPolicy()
+	curPol.SQLiPermanentBan = true
+	curPol.XSSPermanentBan = false
+	curPol.XSSBanSec = 1200
+	code, polSaveResp, _ := doJSON(t, ts, tok, http.MethodPut, "/api/v1/waf/policy", curPol)
+	if code != http.StatusOK {
+		t.Fatalf("save built-in engine ban policy failed: %v", polSaveResp)
+	}
+
+	engSnap, _ := meta.BuildSyncPayload()
+	if !engSnap.SQLiPermanentBan || engSnap.XSSBanSec != 1200 {
+		t.Fatalf("expected sync payload to include per-engine ban fields, got sqli_perm=%v xss_ban=%d",
+			engSnap.SQLiPermanentBan, engSnap.XSSBanSec)
+	}
+
+	sqliHitRes, sqliHitEv := wafsync.Simulate(engSnap, wafsync.SimulateRequest{
+		ClientIP: "203.0.113.150",
+		Host:     "api.example.com",
+		Method:   "GET",
+		URI:      "/items?id=1' UNION SELECT 1,2--",
+	})
+	if !sqliHitRes.Matched || !sqliHitRes.PermanentBanned {
+		t.Fatalf("expected SQLI-SEMANTIC permanent ban flag, got: %+v", sqliHitRes)
+	}
+	pusher.HandleModuleEvent(sqliHitEv)
+
+	afterSQLiSnap, _ := meta.BuildSyncPayload()
+	checkPermRes, _ := wafsync.Simulate(afterSQLiSnap, wafsync.SimulateRequest{
+		ClientIP: "203.0.113.150",
+		Host:     "api.example.com",
+		Method:   "GET",
+		URI:      "/",
+	})
+	if !checkPermRes.Matched || checkPermRes.RuleID != "IP-BLACKLIST" {
+		t.Fatalf("expected SQLi attacker 203.0.113.150 to be permanently blacklisted, got: %+v", checkPermRes)
 	}
 }

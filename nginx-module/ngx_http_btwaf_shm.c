@@ -125,6 +125,9 @@ btwaf_shm_init_defaults(btwaf_rule_snapshot_t *snap)
     snap->scanner_enabled = 1;
     snap->upload_enabled = 1;
 
+    snap->rce_ban_sec = 600;
+    snap->scanner_ban_sec = 300;
+
     if (btwaf_parse_cidr("127.0.0.1/32", &snap->trusted_proxies[0]) == NGX_OK) {
         snap->trusted_proxy_count = 1;
     }
@@ -212,6 +215,9 @@ btwaf_shm_apply_sync_json(ngx_shm_zone_t *shm_zone, btwaf_json_val_t *root)
     if (snap->cc_window_sec == 0) snap->cc_window_sec = 10;
     snap->cc_threshold = (uint32_t)btwaf_json_get_int(root, "cc_threshold", 150);
     snap->cc_ban_sec = (uint32_t)btwaf_json_get_int(root, "cc_ban_sec", 600);
+    if (btwaf_json_get_bool(root, "cc_permanent_ban", 0)) {
+        snap->cc_ban_sec = 86400 * 365;
+    }
 
     snap->sqli_enabled = (uint8_t)btwaf_json_get_bool(root, "sqli_enabled", 1);
     snap->xss_enabled = (uint8_t)btwaf_json_get_bool(root, "xss_enabled", 1);
@@ -220,6 +226,14 @@ btwaf_shm_apply_sync_json(ngx_shm_zone_t *shm_zone, btwaf_json_val_t *root)
     snap->sensitive_enabled = (uint8_t)btwaf_json_get_bool(root, "sensitive_enabled", 1);
     snap->scanner_enabled = (uint8_t)btwaf_json_get_bool(root, "scanner_enabled", 1);
     snap->upload_enabled = (uint8_t)btwaf_json_get_bool(root, "upload_enabled", 1);
+
+    snap->sqli_ban_sec = btwaf_json_get_bool(root, "sqli_permanent_ban", 0) ? (86400 * 365) : (uint32_t)btwaf_json_get_int(root, "sqli_ban_sec", 0);
+    snap->xss_ban_sec = btwaf_json_get_bool(root, "xss_permanent_ban", 0) ? (86400 * 365) : (uint32_t)btwaf_json_get_int(root, "xss_ban_sec", 0);
+    snap->rce_ban_sec = btwaf_json_get_bool(root, "rce_permanent_ban", 0) ? (86400 * 365) : (uint32_t)btwaf_json_get_int(root, "rce_ban_sec", 0);
+    snap->traversal_ban_sec = btwaf_json_get_bool(root, "traversal_permanent_ban", 0) ? (86400 * 365) : (uint32_t)btwaf_json_get_int(root, "traversal_ban_sec", 0);
+    snap->sensitive_ban_sec = btwaf_json_get_bool(root, "sensitive_permanent_ban", 0) ? (86400 * 365) : (uint32_t)btwaf_json_get_int(root, "sensitive_ban_sec", 0);
+    snap->scanner_ban_sec = btwaf_json_get_bool(root, "scanner_permanent_ban", 0) ? (86400 * 365) : (uint32_t)btwaf_json_get_int(root, "scanner_ban_sec", 0);
+    snap->upload_ban_sec = btwaf_json_get_bool(root, "upload_permanent_ban", 0) ? (86400 * 365) : (uint32_t)btwaf_json_get_int(root, "upload_ban_sec", 0);
 
     btwaf_json_val_t *html_val = btwaf_json_get(root, "block_html");
     if (html_val != NULL && html_val->type == BTWAF_JSON_STRING && html_val->sval.len > 0) {

@@ -281,6 +281,59 @@ ON CONFLICT(hour_ts, host) DO UPDATE SET
 	)
 }
 
+func (s *TrafficStatsStore) HasAnyRecords() bool {
+	s.mu.RLock()
+	db := s.db
+	s.mu.RUnlock()
+
+	var cnt int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM btwaf_traffic_hourly`).Scan(&cnt)
+	return cnt > 0
+}
+
+func (s *TrafficStatsStore) TodaySummary() (model.TrafficBucketPoint, error) {
+	rep, err := s.QueryReport(model.TrafficStatsQuery{
+		Period:      "today",
+		Granularity: "hour",
+	})
+	return rep.Summary, err
+}
+
+// RecordMonitoredHit increments monitored_reqs without double-counting total_reqs
+// (since Nginx LOG_PHASE already counts total_reqs for monitored requests).
+func (s *TrafficStatsStore) RecordMonitoredHit(ts int64, host string, count int64) {
+	if count <= 0 {
+		return
+	}
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		host = "default"
+	}
+	if colon := strings.IndexByte(host, ':'); colon > 0 {
+		host = host[:colon]
+	}
+	hourTS, statDate := truncateLocalHour(ts)
+
+	s.mu.RLock()
+	db := s.db
+	dialect := s.dialect
+	s.mu.RUnlock()
+
+	var q string
+	if dialect == "mysql" {
+		q = `
+INSERT INTO btwaf_traffic_hourly(hour_ts, stat_date, host, monitored_reqs)
+VALUES (?, ?, ?, ?)
+ON DUPLICATE KEY UPDATE monitored_reqs = monitored_reqs + VALUES(monitored_reqs)`
+	} else {
+		q = `
+INSERT INTO btwaf_traffic_hourly(hour_ts, stat_date, host, monitored_reqs)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(hour_ts, host) DO UPDATE SET monitored_reqs = btwaf_traffic_hourly.monitored_reqs + excluded.monitored_reqs`
+	}
+	_, _ = db.Exec(q, hourTS, statDate, host, count)
+}
+
 func resolveDateRange(q model.TrafficStatsQuery) (time.Time, time.Time, string, string) {
 	now := time.Now().In(time.Local)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
